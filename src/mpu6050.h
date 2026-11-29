@@ -21,7 +21,7 @@ extern "C" {
 #define MPU6050_I2C_FREQ_HZ         400000
 #define MPU6050_ADDR_PRIMARY        0x68
 #define MPU6050_ADDR_ALT            0x69
-#define MPU6050_DEFAULT_YAW_DEG     90   /* GY-521 header edge along +Y(Forward), PCB body toward -X(Left) */
+#define MPU6050_DEFAULT_YAW_DEG     180  /* Verified on frame: 180 deg alignment maps Left->M1+M4, Front->M1+M2 */
 
 typedef struct {
     float roll_deg;        /**< Filtered roll angle in degrees (+ = right wing down) */

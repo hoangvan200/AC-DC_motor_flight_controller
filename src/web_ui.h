@@ -146,7 +146,7 @@ static const char HTML_INDEX[] =
 "<div class='fg'><label>Pitch Trim&deg;</label><input id='tp' type='number' step='0.2'></div>"
 "<div class='fg'><label>Yaw Trim</label><input id='ty' type='number' step='0.5'></div>"
 "<div class='fg'><label>Expo (0-0.7)</label><input id='ex' type='number' step='0.05'></div>"
-"<div class='fg'><label>IMU Yaw&deg;</label><select id='iy'><option value='90'>90&deg; (Diagram)</option><option value='0'>0&deg;</option><option value='180'>180&deg;</option><option value='270'>270&deg; (-90&deg;)</option></select></div>"
+"<div class='fg'><label>IMU Yaw&deg;</label><select id='iy'><option value='180'>180&deg; (Default)</option><option value='90'>90&deg;</option><option value='0'>0&deg;</option><option value='270'>270&deg; (-90&deg;)</option></select></div>"
 "<div class='fg' style='grid-column:span 2;display:flex;align-items:end;gap:8px'>"
 "<button class='btn btn-arm' style='flex:1' onclick='saveCfg()'>SAVE TO ESP32 NVS</button>"
 "</div></div>"

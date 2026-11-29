@@ -83,7 +83,7 @@ Tất cả thông số nhóm 1 & 2 chỉ lưu được khi drone đang **`DISARM
 | **`Pitch Trim°`** | **`0.0`** | `-10.0°` .. `+10.0°` | Bù trôi **tiến / lùi**. |
 | **`Yaw Trim`** | **`0.0`** | `-30.0` .. `+30.0` (`°/s`) | Bù lực xoắn làm mũi drone tự xoay nhẹ khi thả thanh Yaw. |
 | **`Expo (0-0.7)`** | **`0.30`** | `0.0 – 0.7` | Làm mịn phản hồi quanh tâm Joystick & Yaw (`0.0` = tuyến tính; `0.30` = êm ở vùng tâm, nhạy dần ra biên). |
-| **`IMU Yaw°`** | **`90°`** | `0° / 90° / 180° / 270°` | Góc xoay ngang của mạch MPU-6050 so với mũi drone (`90°` CCW khớp sơ đồ đặt cảm biến chéo 45°). |
+| **`IMU Yaw°`** | **`180°`** | `0° / 90° / 180° / 270°` | Góc xoay ngang của mạch MPU-6050 so với mũi drone (`180°` khớp đúng chiều nghiêng thực tế trên khung). |
 
 ### Nhóm 3: Kiểm Tra Từng Động Cơ (`Individual Motor Test`)
 - Gồm 4 thanh trượt **`M1 FL`**, **`M2 FR`**, **`M4 RL`**, **`M3 RR`** (`0 – 40%`), chỉ hoạt động khi **`DISARMED`** và không đang `CALIB IMU`.
