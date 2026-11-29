@@ -45,11 +45,12 @@ Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMA
   - **`BOOST` (cột xanh lá, Auto-Return):** Thanh ga cất cánh / tăng tốc `+0%` đến `+100%`. Tổng ga ra 4 motor là $\min(100\%, \text{BASE} + \text{BOOST})$. Kéo lên để cả 4 motor cùng tăng tốc/cất cánh đều; khi thả tay tự bật về `+0%` để drone giữ lại ở mức ga nền `BASE`.
   - **`YAW RATE`:** Thanh trượt ngang xoay mũi trái/phải (`±90°/s`), tự về `0` khi thả tay.
   - **Các nút lệnh:**
-    - **`ARM` / `DISARM`:** Mở khóa hoặc khóa động cơ.
-    - **`CALIB IMU`:** Hiệu chỉnh lại điểm 0 của gyro (chỉ dùng khi đang `DISARMED` và đặt drone trên mặt phẳng đứng yên).
-    - **`BEEP: ON/OFF`:** Bật/tắt âm thanh cảnh báo sóng yếu trên điện thoại.
+    - **`ARM` / `DISARM`:** Mở khóa hoặc khóa động cơ khi bay.
+    - **`DEV: OFF / ON`:** Chế độ kiểm tra hướng nghiêng tự động (chỉ bật khi đang `DISARMED` và IMU đã hiệu chỉnh). Khi bật **`DEV: ON`**, drone nằm phẳng thì 4 motor đứng yên (`0%`); nghiêng khung về hướng động cơ nào (`> 3.5°`) thì động cơ phía đó tự bật và tăng ga tỉ lệ theo góc nghiêng (giới hạn an toàn tối đa `40%`, nghiêng quá `65°` hoặc mất kết nối `800ms` tự ngắt).
+    - **`CALIB IMU`:** Hiệu chỉnh lại điểm 0 của gyro (chỉ dùng khi đang `DISARMED`, không bật `DEV`, và đặt drone trên mặt phẳng đứng yên).
+    - **`BEEP: ON/OFF`:** Bật/tắt âm thanh cảnh báo sóng yếu trên điện thoại (ở góc trên cột phải).
     - **`ZERO`:** Đưa ngay `BASE`, `BOOST`, Joystick, `YAW` và các thanh test motor về `0`.
-    - **`SETTINGS`:** Mở bảng cấu hình PID, Trim, Expo và Motor Test.
+    - **`SETTINGS`:** Mở bảng cấu hình PID, Trim, Expo, hướng cảm biến `IMU Yaw°` và Motor Test.
     - **`EMERGENCY STOP`:** Nút đỏ khẩn cấp — cắt toàn bộ 4 motor ngay lập tức (hoạt động từ mọi thiết bị đang kết nối).
 
 ### Bước 3: Quy trình bay thử an toàn
@@ -82,6 +83,7 @@ Tất cả thông số nhóm 1 & 2 chỉ lưu được khi drone đang **`DISARM
 | **`Pitch Trim°`** | **`0.0`** | `-10.0°` .. `+10.0°` | Bù trôi **tiến / lùi**. |
 | **`Yaw Trim`** | **`0.0`** | `-30.0` .. `+30.0` (`°/s`) | Bù lực xoắn làm mũi drone tự xoay nhẹ khi thả thanh Yaw. |
 | **`Expo (0-0.7)`** | **`0.30`** | `0.0 – 0.7` | Làm mịn phản hồi quanh tâm Joystick & Yaw (`0.0` = tuyến tính; `0.30` = êm ở vùng tâm, nhạy dần ra biên). |
+| **`IMU Yaw°`** | **`90°`** | `0° / 90° / 180° / 270°` | Góc xoay ngang của mạch MPU-6050 so với mũi drone (`90°` CCW khớp sơ đồ đặt cảm biến chéo 45°). |
 
 ### Nhóm 3: Kiểm Tra Từng Động Cơ (`Individual Motor Test`)
 - Gồm 4 thanh trượt **`M1 FL`**, **`M2 FR`**, **`M4 RL`**, **`M3 RR`** (`0 – 40%`), chỉ hoạt động khi **`DISARMED`** và không đang `CALIB IMU`.

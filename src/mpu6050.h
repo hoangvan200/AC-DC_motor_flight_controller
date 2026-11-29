@@ -1,7 +1,7 @@
 /**
  * @file mpu6050.h
  * @brief MPU-6050 6-axis IMU driver using ESP-IDF v6 i2c_master API.
- * @details Coordinate convention (ENU looking from top):
+ * @details Drone ENU coordinate convention (looking from top):
  *          +X = Right, +Y = Forward, +Z = Up.
  *          +Roll = right wing down, +Pitch = nose up, +Yaw_CW = nose right.
  */
@@ -16,11 +16,12 @@
 extern "C" {
 #endif
 
-#define MPU6050_I2C_SDA_GPIO    21
-#define MPU6050_I2C_SCL_GPIO    22
-#define MPU6050_I2C_FREQ_HZ     400000
-#define MPU6050_ADDR_PRIMARY    0x68
-#define MPU6050_ADDR_ALT        0x69
+#define MPU6050_I2C_SDA_GPIO        21
+#define MPU6050_I2C_SCL_GPIO        22
+#define MPU6050_I2C_FREQ_HZ         400000
+#define MPU6050_ADDR_PRIMARY        0x68
+#define MPU6050_ADDR_ALT            0x69
+#define MPU6050_DEFAULT_YAW_DEG     90   /* GY-521 header edge along +Y(Forward), PCB body toward -X(Left) */
 
 typedef struct {
     float roll_deg;        /**< Filtered roll angle in degrees (+ = right wing down) */
@@ -38,6 +39,16 @@ typedef struct {
  * @return ESP_OK on success, error code if sensor not detected or NACKed.
  */
 esp_err_t mpu6050_init(void);
+
+/**
+ * @brief Set sensor-to-drone horizontal yaw mounting offset (0, 90, 180, or 270 deg CCW).
+ */
+void mpu6050_set_yaw_deg(int yaw_deg);
+
+/**
+ * @brief Get current sensor-to-drone horizontal yaw mounting offset in degrees.
+ */
+int mpu6050_get_yaw_deg(void);
 
 /**
  * @brief Calibrate stationary gyro biases (blocks ~0.9s).

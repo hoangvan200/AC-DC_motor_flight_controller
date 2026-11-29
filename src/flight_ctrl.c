@@ -1,6 +1,6 @@
 /**
  * @file flight_ctrl.c
- * @brief 200Hz Quad-X attitude PID stabilization, NVS persistence, expo/trim, and soft-land failsafe.
+ * @brief 200Hz Quad-X attitude PID stabilization, NVS persistence, DEV tilt mode, and failsafes.
  */
 
 #include "flight_ctrl.h"
@@ -23,10 +23,16 @@ static const char *TAG = "FLIGHT_CTRL";
 #define PID_INT_LIMIT               12.0f
 #define PID_CORR_LIMIT              25.0f
 
+#define DEV_TILT_DEADBAND_DEG       3.5f
+#define DEV_START_DUTY_PCT          10.0f
+#define DEV_GAIN_PCT_PER_DEG        1.25f
+#define DEV_MAX_DUTY_PCT            40.0f
+#define DEV_FLIP_CUTOFF_DEG         65.0f
+
 #define NVS_CFG_NAMESPACE           "quad_cfg"
-#define NVS_CFG_KEY                 "cfg_v1"
+#define NVS_CFG_KEY                 "cfg_v2"
 #define NVS_CFG_MAGIC               0x51554144UL
-#define NVS_CFG_VERSION             1U
+#define NVS_CFG_VERSION             2U
 
 typedef struct {
     uint32_t magic;
@@ -47,6 +53,7 @@ static float s_raw_yaw_dps = 0.0f;
 
 static flight_telemetry_t s_state = {
     .armed = false,
+    .dev_mode = false,
     .imu_ok = false,
     .imu_calibrated = false,
     .imu_calibrating = false,
@@ -70,6 +77,7 @@ static flight_telemetry_t s_state = {
         .pitch_deg = 0.0f,
         .yaw_dps = 0.0f,
         .expo = 0.30f,
+        .imu_yaw_deg = MPU6050_DEFAULT_YAW_DEG,
     },
 };
 
@@ -79,6 +87,15 @@ static float clampf(float v, float lo, float hi)
     if (v < lo) return lo;
     if (v > hi) return hi;
     return v;
+}
+
+static int sanitize_yaw_align(int deg)
+{
+    int m = ((deg % 360) + 360) % 360;
+    if (m < 45 || m >= 315) return 0;
+    if (m < 135) return 90;
+    if (m < 225) return 180;
+    return 270;
 }
 
 static float apply_expo(float val, float max_abs, float expo)
@@ -105,6 +122,7 @@ static void sanitize_trim_cfg(flight_trim_cfg_t *trim)
     trim->pitch_deg = clampf(trim->pitch_deg, -10.0f, 10.0f);
     trim->yaw_dps = clampf(trim->yaw_dps, -30.0f, 30.0f);
     trim->expo = clampf(trim->expo, 0.0f, 0.7f);
+    trim->imu_yaw_deg = sanitize_yaw_align(trim->imu_yaw_deg);
 }
 
 static void load_cfg_from_nvs(void)
@@ -112,7 +130,8 @@ static void load_cfg_from_nvs(void)
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_CFG_NAMESPACE, NVS_READONLY, &h);
     if (err != ESP_OK) {
-        ESP_LOGI(TAG, "No saved NVS config yet, using defaults");
+        ESP_LOGI(TAG, "No saved NVS config yet, using defaults (imu_yaw=%d)", s_state.trim.imu_yaw_deg);
+        mpu6050_set_yaw_deg(s_state.trim.imu_yaw_deg);
         return;
     }
 
@@ -127,10 +146,11 @@ static void load_cfg_from_nvs(void)
         sanitize_trim_cfg(&blob.trim);
         s_state.pid = blob.pid;
         s_state.trim = blob.trim;
-        ESP_LOGI(TAG, "Loaded PID/Trim from NVS (kp=%.2f ki=%.2f kd=%.2f cap=%.0f%% expo=%.2f)",
-                 s_state.pid.kp_rp, s_state.pid.ki_rp, s_state.pid.kd_rp,
-                 s_state.pid.max_throttle, s_state.trim.expo);
+        mpu6050_set_yaw_deg(s_state.trim.imu_yaw_deg);
+        ESP_LOGI(TAG, "Loaded PID/Trim from NVS (kp=%.2f cap=%.0f%% imu_yaw=%d)",
+                 s_state.pid.kp_rp, s_state.pid.max_throttle, s_state.trim.imu_yaw_deg);
     } else {
+        mpu6050_set_yaw_deg(s_state.trim.imu_yaw_deg);
         ESP_LOGW(TAG, "NVS config invalid or stale, keeping defaults");
     }
 }
@@ -176,6 +196,15 @@ static void reset_flight_setpoints_locked(void)
 
 static void enter_link_failsafe_locked(void)
 {
+    if (s_state.dev_mode) {
+        s_state.dev_mode = false;
+        s_state.failsafe_tripped = true;
+        s_state.fs_reason = FLIGHT_FS_WDT_LAND;
+        reset_flight_setpoints_locked();
+        ESP_LOGW(TAG, "DEV MODE: Link lost -> motors stopped");
+        return;
+    }
+
     s_state.failsafe_tripped = true;
     s_state.fs_reason = FLIGHT_FS_WDT_LAND;
     s_raw_roll_deg = 0.0f;
@@ -194,6 +223,30 @@ static void enter_link_failsafe_locked(void)
         s_state.armed = false;
         reset_flight_setpoints_locked();
         ESP_LOGW(TAG, "LINK FAILSAFE: Ground idle disarm");
+    }
+}
+
+static void compute_dev_tilt_outputs(float roll_deg, float pitch_deg, float out[MOTOR_COUNT])
+{
+    /* ENU frame: down_front > 0 when nose tilts down, down_right > 0 when right wing tilts down */
+    float down_front = -pitch_deg;
+    float down_right =  roll_deg;
+    const float k = 0.70710678f;
+
+    float arm_tilt[MOTOR_COUNT] = {
+        k * ( down_front - down_right), /* M1 FL (12 o'clock) */
+        k * ( down_front + down_right), /* M2 FR (03 o'clock) */
+        k * (-down_front + down_right), /* M3 RR (06 o'clock) */
+        k * (-down_front - down_right), /* M4 RL (09 o'clock) */
+    };
+
+    for (int i = 0; i < MOTOR_COUNT; i++) {
+        if (arm_tilt[i] > DEV_TILT_DEADBAND_DEG) {
+            float duty = DEV_START_DUTY_PCT + (arm_tilt[i] - DEV_TILT_DEADBAND_DEG) * DEV_GAIN_PCT_PER_DEG;
+            out[i] = clampf(duty, 0.0f, DEV_MAX_DUTY_PCT);
+        } else {
+            out[i] = 0.0f;
+        }
     }
 }
 
@@ -218,7 +271,7 @@ static void flight_task(void *arg)
         bool do_cal = false;
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_calib_requested) {
-            if (!s_state.armed) {
+            if (!s_state.armed && !s_state.dev_mode) {
                 do_cal = true;
                 s_state.imu_calibrating = true;
                 s_state.imu_calibrated = false;
@@ -270,7 +323,7 @@ static void flight_task(void *arg)
             if (imu_err_streak >= 10) {
                 s_state.imu_ok = false;
             }
-            if (!s_state.armed && !s_state.imu_ok &&
+            if (!s_state.armed && !s_state.dev_mode && !s_state.imu_ok &&
                 (now_us - last_reinit_us) > 2000000LL) {
                 last_reinit_us = now_us;
                 need_reinit = true;
@@ -293,6 +346,20 @@ static void flight_task(void *arg)
                 reset_flight_setpoints_locked();
             } else if (wdt_trip && !s_state.failsafe_landing) {
                 enter_link_failsafe_locked();
+            }
+        } else if (s_state.dev_mode) {
+            bool flip_trip = (fabsf(s_state.roll_deg) > DEV_FLIP_CUTOFF_DEG) ||
+                             (fabsf(s_state.pitch_deg) > DEV_FLIP_CUTOFF_DEG);
+            bool imu_trip = !s_state.imu_ok;
+            bool wdt_trip = ((now_us - s_last_heartbeat_us) > ((int64_t)FLIGHT_WATCHDOG_MS * 1000LL));
+
+            if (flip_trip || imu_trip || wdt_trip) {
+                ESP_LOGW(TAG, "DEV MODE CUT (flip=%d imu=%d wdt=%d)", flip_trip, imu_trip, wdt_trip);
+                s_state.dev_mode = false;
+                s_state.failsafe_tripped = true;
+                s_state.fs_reason = imu_trip ? FLIGHT_FS_IMU_CUT :
+                                    (flip_trip ? FLIGHT_FS_TILT_CUT : FLIGHT_FS_WDT_LAND);
+                reset_flight_setpoints_locked();
             }
         }
 
@@ -367,6 +434,11 @@ static void flight_task(void *arg)
                     out[3] = clampf(thr - pitch_corr + roll_corr + yaw_corr, 0.0f, 100.0f);
                 }
             }
+        } else if (s_state.dev_mode) {
+            roll_int = 0.0f;
+            pitch_int = 0.0f;
+            s_state.throttle_ramped = 0.0f;
+            compute_dev_tilt_outputs(s_state.roll_deg, s_state.pitch_deg, out);
         } else {
             roll_int = 0.0f;
             pitch_int = 0.0f;
@@ -441,8 +513,9 @@ bool flight_ctrl_set_armed(bool arm)
             result = false;
         }
     } else {
-        if (!s_state.armed && !s_state.failsafe_landing && !s_state.imu_calibrating &&
-            s_state.imu_ok && s_state.imu_calibrated && s_state.throttle_target <= 5.0f &&
+        if (!s_state.armed && !s_state.dev_mode && !s_state.failsafe_landing &&
+            !s_state.imu_calibrating && s_state.imu_ok && s_state.imu_calibrated &&
+            s_state.throttle_target <= 5.0f &&
             fabsf(s_state.roll_deg) < 25.0f && fabsf(s_state.pitch_deg) < 25.0f) {
             memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
             reset_flight_setpoints_locked();
@@ -453,10 +526,41 @@ bool flight_ctrl_set_armed(bool arm)
             s_last_heartbeat_us = esp_timer_get_time();
             result = true;
         } else {
-            ESP_LOGW(TAG, "Arm rejected (armed=%d fsl=%d caling=%d imu=%d cal=%d thr=%.1f roll=%.1f pitch=%.1f)",
-                     s_state.armed, s_state.failsafe_landing, s_state.imu_calibrating,
+            ESP_LOGW(TAG, "Arm rejected (armed=%d dev=%d fsl=%d caling=%d imu=%d cal=%d thr=%.1f roll=%.1f pitch=%.1f)",
+                     s_state.armed, s_state.dev_mode, s_state.failsafe_landing, s_state.imu_calibrating,
                      s_state.imu_ok, s_state.imu_calibrated,
                      s_state.throttle_target, s_state.roll_deg, s_state.pitch_deg);
+            result = false;
+        }
+    }
+    xSemaphoreGive(s_lock);
+    return result;
+}
+
+bool flight_ctrl_set_dev_mode(bool enable)
+{
+    bool result = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!enable) {
+        s_state.dev_mode = false;
+        memset(s_state.motor_out, 0, sizeof(s_state.motor_out));
+        motor_driver_stop_all();
+        result = true;
+    } else {
+        if (!s_state.armed && !s_state.failsafe_landing && !s_state.imu_calibrating &&
+            s_state.imu_ok && s_state.imu_calibrated) {
+            memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
+            reset_flight_setpoints_locked();
+            s_state.failsafe_tripped = false;
+            s_state.fs_reason = FLIGHT_FS_NONE;
+            s_state.dev_mode = true;
+            s_last_heartbeat_us = esp_timer_get_time();
+            result = true;
+            ESP_LOGI(TAG, "DEV MODE enabled (tilt motor response active, max %.0f%%)", DEV_MAX_DUTY_PCT);
+        } else {
+            ESP_LOGW(TAG, "DEV MODE rejected (armed=%d fsl=%d caling=%d imu=%d cal=%d)",
+                     s_state.armed, s_state.failsafe_landing, s_state.imu_calibrating,
+                     s_state.imu_ok, s_state.imu_calibrated);
             result = false;
         }
     }
@@ -467,10 +571,11 @@ bool flight_ctrl_set_armed(bool arm)
 void flight_ctrl_emergency_stop(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    bool was_armed = s_state.armed;
+    bool was_active = (s_state.armed || s_state.dev_mode);
     s_state.armed = false;
+    s_state.dev_mode = false;
     s_state.failsafe_landing = false;
-    if (was_armed) {
+    if (was_active) {
         s_state.failsafe_tripped = true;
         s_state.fs_reason = FLIGHT_FS_ESTOP;
     }
@@ -484,7 +589,7 @@ void flight_ctrl_emergency_stop(void)
 void flight_ctrl_trigger_link_failsafe(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_state.armed && !s_state.failsafe_landing) {
+    if ((s_state.armed || s_state.dev_mode) && !s_state.failsafe_landing) {
         enter_link_failsafe_locked();
     }
     xSemaphoreGive(s_lock);
@@ -536,7 +641,7 @@ bool flight_ctrl_set_pid(const flight_pid_cfg_t *cfg)
     sanitize_pid_cfg(&pid_copy);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_state.armed) {
+    if (s_state.armed || s_state.dev_mode) {
         xSemaphoreGive(s_lock);
         return false;
     }
@@ -556,7 +661,7 @@ bool flight_ctrl_set_trim(const flight_trim_cfg_t *cfg)
     sanitize_trim_cfg(&trim_copy);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (s_state.armed) {
+    if (s_state.armed || s_state.dev_mode) {
         xSemaphoreGive(s_lock);
         return false;
     }
@@ -564,6 +669,7 @@ bool flight_ctrl_set_trim(const flight_trim_cfg_t *cfg)
     pid_copy = s_state.pid;
     xSemaphoreGive(s_lock);
 
+    mpu6050_set_yaw_deg(trim_copy.imu_yaw_deg);
     save_cfg_to_nvs(&pid_copy, &trim_copy);
     return true;
 }
@@ -573,7 +679,7 @@ bool flight_ctrl_set_motor_test(int motor_idx, float speed_pct)
     if (motor_idx < 0 || motor_idx >= MOTOR_COUNT) return false;
     bool ok = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (!s_state.armed && !s_state.imu_calibrating) {
+    if (!s_state.armed && !s_state.dev_mode && !s_state.imu_calibrating) {
         s_state.test_motor[motor_idx] = clampf(speed_pct, 0.0f, FLIGHT_TEST_MAX_PCT);
         ok = true;
     }
@@ -585,7 +691,7 @@ bool flight_ctrl_calibrate_imu(void)
 {
     bool ok = false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    if (!s_state.armed && !s_state.imu_calibrating && s_state.imu_ok) {
+    if (!s_state.armed && !s_state.dev_mode && !s_state.imu_calibrating && s_state.imu_ok) {
         s_calib_requested = true;
         ok = true;
     }

@@ -1,4 +1,4 @@
-\\\\\\\/**
+/**
  * @file main.c
  * @brief ESP32-WROOM-32 DevKit V1 Quad-8520 SoftAP Low-Latency WebSocket Flight Controller
  * @details 4x Coreless 8520 motors (75mm props) via AOD403 P-MOSFETs, MPU-6050 200Hz PID,
@@ -265,7 +265,7 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
         msg, sizeof(msg),
         "{\"t\":\"hi\",\"id\":%d,"
         "\"pid\":{\"kp\":%.2f,\"ki\":%.2f,\"kd\":%.2f,\"ky\":%.2f,\"mx\":%.0f},"
-        "\"trim\":{\"r\":%.1f,\"p\":%.1f,\"y\":%.1f,\"ex\":%.2f}}",
+        "\"trim\":{\"r\":%.1f,\"p\":%.1f,\"y\":%.1f,\"ex\":%.2f,\"iy\":%d}}",
         fd,
         sanitize_float(t.pid.kp_rp, 0.65f),
         sanitize_float(t.pid.ki_rp, 0.08f),
@@ -275,7 +275,8 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
         sanitize_float(t.trim.roll_deg, 0.0f),
         sanitize_float(t.trim.pitch_deg, 0.0f),
         sanitize_float(t.trim.yaw_dps, 0.0f),
-        sanitize_float(t.trim.expo, 0.30f));
+        sanitize_float(t.trim.expo, 0.30f),
+        t.trim.imu_yaw_deg);
 
     if (len > 0 && len < (int)sizeof(msg)) {
         ws_send_text_nonblock(hd, fd, msg, (size_t)len);
@@ -356,7 +357,7 @@ static void telemetry_work_cb(void *arg)
     flight_ctrl_get_telemetry(&t);
 
     xSemaphoreTake(s_ws_lock, portMAX_DELAY);
-    if (!t.armed && !t.failsafe_landing && s_owner_ws_fd != OWNER_NONE) {
+    if (!t.armed && !t.dev_mode && !t.failsafe_landing && s_owner_ws_fd != OWNER_NONE) {
         s_owner_ws_fd = OWNER_NONE;
     } else if (t.failsafe_landing) {
         s_owner_ws_fd = OWNER_FAILSAFE_LOCK;
@@ -369,11 +370,12 @@ static void telemetry_work_cb(void *arg)
     char json[384];
     int len = snprintf(
         json, sizeof(json),
-        "{\"t\":\"tel\",\"armed\":%s,\"fsl\":%s,\"fs\":%s,\"fsr\":\"%s\","
+        "{\"t\":\"tel\",\"armed\":%s,\"dev\":%s,\"fsl\":%s,\"fs\":%s,\"fsr\":\"%s\","
         "\"imu\":%s,\"cal\":%s,\"caling\":%s,\"cap\":%.0f,\"own\":%d,\"rssi\":%d,"
         "\"thrr\":%.1f,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"tmp\":%.1f,"
         "\"m\":[%.1f,%.1f,%.1f,%.1f]}",
         t.armed ? "true" : "false",
+        t.dev_mode ? "true" : "false",
         t.failsafe_landing ? "true" : "false",
         t.failsafe_tripped ? "true" : "false",
         flight_ctrl_fs_reason_str(t.fs_reason),
@@ -546,15 +548,42 @@ static esp_err_t ws_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
+    if (strcmp(type, "dev") == 0) {
+        int v = 0;
+        if (!json_get_int(buf, "v", &v)) return ESP_OK;
+        if (!client_has_control_lock(fd)) {
+            ESP_LOGW(TAG, "WS dev ignored: fd=%d lacks control lock", fd);
+            return ESP_OK;
+        }
+        if (v != 0) {
+            if (flight_ctrl_set_dev_mode(true)) {
+                xSemaphoreTake(s_ws_lock, portMAX_DELAY);
+                s_owner_ws_fd = fd;
+                xSemaphoreGive(s_ws_lock);
+                ESP_LOGI(TAG, "DEV MODE ON via WS fd=%d", fd);
+            }
+        } else {
+            if (flight_ctrl_set_dev_mode(false)) {
+                xSemaphoreTake(s_ws_lock, portMAX_DELAY);
+                if (s_owner_ws_fd == fd) {
+                    s_owner_ws_fd = OWNER_NONE;
+                }
+                xSemaphoreGive(s_ws_lock);
+                ESP_LOGI(TAG, "DEV MODE OFF via WS fd=%d", fd);
+            }
+        }
+        return ESP_OK;
+    }
+
     if (strcmp(type, "cal") == 0) {
-        if (!cur.armed && client_has_control_lock(fd)) {
+        if (!cur.armed && !cur.dev_mode && client_has_control_lock(fd)) {
             flight_ctrl_calibrate_imu();
         }
         return ESP_OK;
     }
 
     if (strcmp(type, "pid") == 0) {
-        if (cur.armed || !client_has_control_lock(fd)) return ESP_OK;
+        if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
 
         flight_pid_cfg_t cfg = cur.pid;
         json_get_float(buf, "kp", &cfg.kp_rp);
@@ -569,13 +598,17 @@ static esp_err_t ws_handler(httpd_req_t *req)
     }
 
     if (strcmp(type, "trim") == 0) {
-        if (cur.armed || !client_has_control_lock(fd)) return ESP_OK;
+        if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
 
         flight_trim_cfg_t trim = cur.trim;
         json_get_float(buf, "r", &trim.roll_deg);
         json_get_float(buf, "p", &trim.pitch_deg);
         json_get_float(buf, "y", &trim.yaw_dps);
         json_get_float(buf, "ex", &trim.expo);
+        int iy = trim.imu_yaw_deg;
+        if (json_get_int(buf, "iy", &iy)) {
+            trim.imu_yaw_deg = iy;
+        }
         if (flight_ctrl_set_trim(&trim)) {
             send_hello_frame(req->handle, fd);
         }
@@ -583,7 +616,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
     }
 
     if (strcmp(type, "tm") == 0) {
-        if (cur.armed || !client_has_control_lock(fd)) return ESP_OK;
+        if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
         int m_idx = -1;
         float spd = 0.0f;
         if (json_get_int(buf, "m", &m_idx) && json_get_float(buf, "s", &spd)) {

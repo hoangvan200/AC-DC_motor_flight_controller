@@ -1,6 +1,6 @@
 /**
  * @file flight_ctrl.h
- * @brief 200Hz Quad-X PID attitude controller, NVS config persistence, and soft-land failsafes.
+ * @brief 200Hz Quad-X PID attitude controller, NVS config persistence, DEV tilt mode, and failsafes.
  */
 
 #pragma once
@@ -43,10 +43,12 @@ typedef struct {
     float pitch_deg;    /**< Pitch trim offset in degrees (-10..+10) */
     float yaw_dps;      /**< Yaw rate trim offset in deg/s (-30..+30) */
     float expo;         /**< Stick center expo factor (0.0..0.7) */
+    int   imu_yaw_deg;  /**< Sensor horizontal mounting rotation (0, 90, 180, 270 deg CCW) */
 } flight_trim_cfg_t;
 
 typedef struct {
     bool armed;
+    bool dev_mode;
     bool imu_ok;
     bool imu_calibrated;
     bool imu_calibrating;
@@ -74,17 +76,22 @@ typedef struct {
 esp_err_t flight_ctrl_init(void);
 
 /**
- * @brief Arm or disarm flight stabilization (rejects arm if already armed, landing, calibrating, IMU unhealthy, or throttle > 5%).
+ * @brief Arm or disarm flight stabilization.
  */
 bool flight_ctrl_set_armed(bool arm);
 
 /**
- * @brief Emergency stop: immediately disarm, clear test outputs, and cut all motors.
+ * @brief Enable or disable DEV tilt-response mode (disarmed & calibrated IMU required).
+ */
+bool flight_ctrl_set_dev_mode(bool enable);
+
+/**
+ * @brief Emergency stop: immediately disarm/exit DEV, clear test outputs, and cut all motors.
  */
 void flight_ctrl_emergency_stop(void);
 
 /**
- * @brief Immediately initiate soft-land (if airborne) or disarm (if idle) on link loss.
+ * @brief Immediately initiate soft-land (if airborne) or disarm/exit DEV on link loss.
  */
 void flight_ctrl_trigger_link_failsafe(void);
 
@@ -102,22 +109,22 @@ void flight_ctrl_set_controls_masked(bool has_thr, float throttle_pct,
 void flight_ctrl_feed_watchdog(void);
 
 /**
- * @brief Update PID gains + safety ceiling and persist to NVS (disarmed only).
+ * @brief Update PID gains + safety ceiling and persist to NVS (disarmed & non-DEV only).
  */
 bool flight_ctrl_set_pid(const flight_pid_cfg_t *cfg);
 
 /**
- * @brief Update flight trims + stick expo and persist to NVS (disarmed only).
+ * @brief Update flight trims + stick expo + IMU yaw alignment and persist to NVS.
  */
 bool flight_ctrl_set_trim(const flight_trim_cfg_t *cfg);
 
 /**
- * @brief Set individual motor test duty (disarmed & not calibrating only, capped at FLIGHT_TEST_MAX_PCT).
+ * @brief Set individual motor test duty (disarmed, non-DEV, not calibrating only).
  */
 bool flight_ctrl_set_motor_test(int motor_idx, float speed_pct);
 
 /**
- * @brief Request IMU gyro calibration (only allowed while disarmed and not calibrating).
+ * @brief Request IMU gyro calibration (only allowed while disarmed, non-DEV, not calibrating).
  */
 bool flight_ctrl_calibrate_imu(void);
 

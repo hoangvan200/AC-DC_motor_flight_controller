@@ -1,10 +1,10 @@
 /**
  * @file mpu6050.c
- * @brief MPU-6050 I2C master driver, gyro calibration, and complementary filter.
- * @details ENU mounting (+X Right, +Y Forward, +Z Up):
- *          - Roll (+ right wing down): gyro +Y (gy), accel atan2(-ax, sqrt(ay^2 + az^2))
- *          - Pitch (+ nose up):        gyro +X (gx), accel atan2(ay, sqrt(ax^2 + az^2))
- *          - Yaw CW (+ nose right):    gyro -Z (-gz)
+ * @brief MPU-6050 I2C master driver, gyro calibration, mounting rotation, and complementary filter.
+ * @details Drone ENU convention (+X Right, +Y Forward, +Z Up):
+ *          - Roll (+ right wing down): gyro +Y_d, accel atan2(-ax_d, sqrt(ay_d^2 + az_d^2))
+ *          - Pitch (+ nose up):        gyro +X_d, accel atan2(ay_d, sqrt(ax_d^2 + az_d^2))
+ *          - Yaw CW (+ nose right):    gyro -Z_d
  */
 
 #include "mpu6050.h"
@@ -41,6 +41,27 @@ static float s_roll_deg = 0.0f;
 static float s_pitch_deg = 0.0f;
 static bool  s_healthy = false;
 static bool  s_calibrated = false;
+static int   s_yaw_offset_deg = MPU6050_DEFAULT_YAW_DEG;
+
+static int normalize_yaw_deg(int yaw_deg)
+{
+    int m = ((yaw_deg % 360) + 360) % 360;
+    if (m < 45 || m >= 315) return 0;
+    if (m < 135) return 90;
+    if (m < 225) return 180;
+    return 270;
+}
+
+static void rotate_sensor_to_drone(float sx, float sy, float *dx, float *dy)
+{
+    switch (s_yaw_offset_deg) {
+        case 90:  *dx = -sy; *dy =  sx; break;
+        case 180: *dx = -sx; *dy = -sy; break;
+        case 270: *dx =  sy; *dy = -sx; break;
+        case 0:
+        default:  *dx =  sx; *dy =  sy; break;
+    }
+}
 
 static esp_err_t mpu_write_reg(uint8_t reg, uint8_t val)
 {
@@ -55,6 +76,7 @@ static esp_err_t mpu_read_regs(uint8_t start_reg, uint8_t *dst, size_t len)
 
 static void seed_attitude_from_accel(void)
 {
+    if (!s_dev_handle) return;
     uint8_t raw[6];
     if (mpu_read_regs(REG_ACCEL_XOUT_H, raw, sizeof(raw)) != ESP_OK) {
         return;
@@ -63,15 +85,32 @@ static void seed_attitude_from_accel(void)
     int16_t ay_r = (int16_t)((raw[2] << 8) | raw[3]);
     int16_t az_r = (int16_t)((raw[4] << 8) | raw[5]);
 
-    float ax = (float)ax_r / ACCEL_LSB_PER_G;
-    float ay = (float)ay_r / ACCEL_LSB_PER_G;
+    float sx = (float)ax_r / ACCEL_LSB_PER_G;
+    float sy = (float)ay_r / ACCEL_LSB_PER_G;
     float az = (float)az_r / ACCEL_LSB_PER_G;
+    float ax = 0.0f, ay = 0.0f;
+    rotate_sensor_to_drone(sx, sy, &ax, &ay);
     float mag_sq = ax * ax + ay * ay + az * az;
 
     if (mag_sq > 0.49f && mag_sq < 1.69f) {
         s_roll_deg  = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
         s_pitch_deg = atan2f(ay,  sqrtf(ax * ax + az * az)) * RAD_TO_DEG;
     }
+}
+
+void mpu6050_set_yaw_deg(int yaw_deg)
+{
+    int norm = normalize_yaw_deg(yaw_deg);
+    if (norm != s_yaw_offset_deg) {
+        s_yaw_offset_deg = norm;
+        seed_attitude_from_accel();
+        ESP_LOGI(TAG, "IMU yaw alignment set to %d deg CCW", s_yaw_offset_deg);
+    }
+}
+
+int mpu6050_get_yaw_deg(void)
+{
+    return s_yaw_offset_deg;
 }
 
 esp_err_t mpu6050_reset_bus(void)
@@ -189,7 +228,7 @@ esp_err_t mpu6050_calibrate(void)
     float min_gz = 1e6f, max_gz = -1e6f;
     int valid = 0;
 
-    ESP_LOGI(TAG, "Calibrating MPU-6050 gyro biases (keep drone stationary)...");
+    ESP_LOGI(TAG, "Calibrating MPU-6050 gyro biases (yaw_align=%d deg)...", s_yaw_offset_deg);
     for (int i = 0; i < samples; i++) {
         uint8_t raw[14];
         if (mpu_read_regs(REG_ACCEL_XOUT_H, raw, sizeof(raw)) == ESP_OK) {
@@ -200,9 +239,12 @@ esp_err_t mpu6050_calibrate(void)
             int16_t gy_r = (int16_t)((raw[10] << 8) | raw[11]);
             int16_t gz_r = (int16_t)((raw[12] << 8) | raw[13]);
 
-            float ax = (float)ax_r / ACCEL_LSB_PER_G;
-            float ay = (float)ay_r / ACCEL_LSB_PER_G;
+            float sx = (float)ax_r / ACCEL_LSB_PER_G;
+            float sy = (float)ay_r / ACCEL_LSB_PER_G;
             float az = (float)az_r / ACCEL_LSB_PER_G;
+            float ax = 0.0f, ay = 0.0f;
+            rotate_sensor_to_drone(sx, sy, &ax, &ay);
+
             float gx = (float)gx_r / GYRO_LSB_PER_DPS;
             float gy = (float)gy_r / GYRO_LSB_PER_DPS;
             float gz = (float)gz_r / GYRO_LSB_PER_DPS;
@@ -279,13 +321,17 @@ esp_err_t mpu6050_update(float dt_sec, mpu6050_state_t *out_state)
     int16_t gy_r   = (int16_t)((raw[10] << 8) | raw[11]);
     int16_t gz_r   = (int16_t)((raw[12] << 8) | raw[13]);
 
-    float ax = (float)ax_r / ACCEL_LSB_PER_G;
-    float ay = (float)ay_r / ACCEL_LSB_PER_G;
+    float sx = (float)ax_r / ACCEL_LSB_PER_G;
+    float sy = (float)ay_r / ACCEL_LSB_PER_G;
     float az = (float)az_r / ACCEL_LSB_PER_G;
 
-    float gx = ((float)gx_r / GYRO_LSB_PER_DPS) - s_gx_bias;
-    float gy = ((float)gy_r / GYRO_LSB_PER_DPS) - s_gy_bias;
-    float gz = ((float)gz_r / GYRO_LSB_PER_DPS) - s_gz_bias;
+    float sgx = ((float)gx_r / GYRO_LSB_PER_DPS) - s_gx_bias;
+    float sgy = ((float)gy_r / GYRO_LSB_PER_DPS) - s_gy_bias;
+    float gz  = ((float)gz_r / GYRO_LSB_PER_DPS) - s_gz_bias;
+
+    float ax = 0.0f, ay = 0.0f, gx = 0.0f, gy = 0.0f;
+    rotate_sensor_to_drone(sx, sy, &ax, &ay);
+    rotate_sensor_to_drone(sgx, sgy, &gx, &gy);
 
     if (!isfinite(dt_sec) || dt_sec <= 0.0f || dt_sec > 0.1f) {
         dt_sec = 0.005f;
