@@ -14,10 +14,10 @@ extern "C" {
 #define MOTOR_COUNT             4
 
 /* Quad-X GPIO assignments on DOIT ESP32 DEVKIT V1 */
-#define MOTOR_M1_FL_GPIO        4    /* Front-Left  (CW)  */
-#define MOTOR_M2_FR_GPIO        16   /* Front-Right (CCW) */
-#define MOTOR_M3_RR_GPIO        17   /* Rear-Right  (CW)  */
-#define MOTOR_M4_RL_GPIO        18   /* Rear-Left   (CCW) */
+#define MOTOR_M1_FL_GPIO        4    /* Front-Left  (CCW) */
+#define MOTOR_M2_FR_GPIO        16   /* Front-Right (CW)  */
+#define MOTOR_M3_RR_GPIO        17   /* Rear-Right  (CCW) */
+#define MOTOR_M4_RL_GPIO        18   /* Rear-Left   (CW)  */
 
 #define MOTOR_PWM_FREQ_HZ       15000
 

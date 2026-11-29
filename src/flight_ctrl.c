@@ -427,11 +427,11 @@ static void flight_task(void *arg)
                     yaw_corr = clampf(yaw_corr, -PID_CORR_LIMIT, PID_CORR_LIMIT);
 
                     float thr = s_state.throttle_ramped;
-                    /* Quad-X mixer: M1(FL,CW), M2(FR,CCW), M3(RR,CW), M4(RL,CCW) */
-                    out[0] = clampf(thr + pitch_corr + roll_corr - yaw_corr, 0.0f, 100.0f);
-                    out[1] = clampf(thr + pitch_corr - roll_corr + yaw_corr, 0.0f, 100.0f);
-                    out[2] = clampf(thr - pitch_corr - roll_corr - yaw_corr, 0.0f, 100.0f);
-                    out[3] = clampf(thr - pitch_corr + roll_corr + yaw_corr, 0.0f, 100.0f);
+                    /* Quad-X Props-Out mixer: M1(FL,CCW), M2(FR,CW), M3(RR,CCW), M4(RL,CW) */
+                    out[0] = clampf(thr + pitch_corr + roll_corr + yaw_corr, 0.0f, 100.0f);
+                    out[1] = clampf(thr + pitch_corr - roll_corr - yaw_corr, 0.0f, 100.0f);
+                    out[2] = clampf(thr - pitch_corr - roll_corr + yaw_corr, 0.0f, 100.0f);
+                    out[3] = clampf(thr - pitch_corr + roll_corr - yaw_corr, 0.0f, 100.0f);
                 }
             }
         } else if (s_state.dev_mode) {

@@ -20,7 +20,7 @@ This document describes the electrical architecture and native KiCad schematic (
 | **Q1–Q4** | High-Side P-MOSFETs | AOD403 / D403 (`-30V`, `-70A`, TO-252) | 4 | High-side switches (`[G-D-S]`) driven by `GPIO 4, 16, 17, 18` |
 | **R1–R4** | Gate Pull-Up Resistors | 10kΩ, 1/4W | 4 | Pulls each MOSFET Gate `[ G ]` to `VBAT` (`[ S ]`) so motors stay OFF at boot |
 | **D1–D4** | Flyback Diodes | 1N5819 (Schottky, 1A 40V, DO-41) | 4 | Clamps motor inductive back-EMF spikes with low forward drop (~0.32–0.45V); silver/grey band (`K`) to MOSFET Drain |
-| **M1–M4** | DC Coreless Motors | Coreless 8520 + 75mm Propellers | 4 | Quad-X layout (`M1 FL CW`, `M2 FR CCW`, `M3 RR CW`, `M4 RL CCW`) |
+| **M1–M4** | DC Coreless Motors | Coreless 8520 + 75mm Propellers | 4 | Quad-X Props-Out layout (`M1 FL CCW`, `M2 FR CW`, `M3 RR CCW`, `M4 RL CW`) |
 
 ---
 
@@ -49,10 +49,10 @@ This document describes the electrical architecture and native KiCad schematic (
 | **`GND`** | `GND` (Pins 14, 17) | `J1 (-)`, `MT3608 IN-/OUT-`, `MPU-6050 GND/AD0`, `D1–D4 (A)`, `M1–M4 (-)` | Single-point star ground |
 | **`I2C_SDA`** | `GPIO 21` (`D21`) | `MPU-6050 SDA`, `R6` | 400kHz I2C data |
 | **`I2C_SCL`** | `GPIO 22` (`D22`) | `MPU-6050 SCL`, `R5` | 400kHz I2C clock |
-| **`PWM_M1`** | `GPIO 4` (`D4`) | `Q1 (G)`, `R1` (10kΩ to `VBAT`) | **M1 Front-Left (CW)** |
-| **`PWM_M2`** | `GPIO 16` (`RX2`) | `Q2 (G)`, `R2` (10kΩ to `VBAT`) | **M2 Front-Right (CCW)** |
-| **`PWM_M3`** | `GPIO 17` (`TX2`) | `Q3 (G)`, `R3` (10kΩ to `VBAT`) | **M3 Rear-Right (CW)** |
-| **`PWM_M4`** | `GPIO 18` (`D18`) | `Q4 (G)`, `R4` (10kΩ to `VBAT`) | **M4 Rear-Left (CCW)** |
+| **`PWM_M1`** | `GPIO 4` (`D4`) | `Q1 (G)`, `R1` (10kΩ to `VBAT`) | **M1 Front-Left (CCW)** |
+| **`PWM_M2`** | `GPIO 16` (`RX2`) | `Q2 (G)`, `R2` (10kΩ to `VBAT`) | **M2 Front-Right (CW)** |
+| **`PWM_M3`** | `GPIO 17` (`TX2`) | `Q3 (G)`, `R3` (10kΩ to `VBAT`) | **M3 Rear-Right (CCW)** |
+| **`PWM_M4`** | `GPIO 18` (`D18`) | `Q4 (G)`, `R4` (10kΩ to `VBAT`) | **M4 Rear-Left (CW)** |
 
 ### MPU-6050 Mounting Convention (ENU)
 Mount the GY-521 board flat on the center of the frame so that looking down from above:
