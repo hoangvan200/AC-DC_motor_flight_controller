@@ -115,3 +115,5 @@ pio run -t upload --upload-port COM11
 # Mở Serial Monitor 115200 baud để xem log khởi động & trạng thái ARM/Failsafe
 pio device monitor -b 115200 -p COM11
 ```
+#   c o r e l e s s _ m o t o r _ f c  
+ 
