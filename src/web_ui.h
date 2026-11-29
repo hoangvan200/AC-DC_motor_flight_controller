@@ -197,7 +197,7 @@ static const char HTML_INDEX[] =
 "let j=q('joy');"
 "const updJoy=e=>{let r=j.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,rad=r.width*0.38;"
 "let dx=(e.clientX-cx)/rad,dy=(cy-e.clientY)/rad,m=Math.hypot(dx,dy);if(m>1){dx/=m;dy/=m;}"
-"if(Math.abs(dx)<0.05)dx=0;if(Math.abs(dy)<0.05)dy=0;ctrl.roll=dx*20;ctrl.pitch=dy*20;drawJoy(dx,dy);};"
+"if(Math.abs(dx)<0.05)dx=0;if(Math.abs(dy)<0.05)dy=0;ctrl.roll=dx*20;ctrl.pitch=-dy*20;drawJoy(dx,dy);};"
 "j.addEventListener('pointerdown',e=>{e.preventDefault();if(jPid!==null)return;jPid=e.pointerId;try{j.setPointerCapture(e.pointerId);}catch(_){}updJoy(e);pushCtrl();});"
 "j.addEventListener('pointermove',e=>{if(e.pointerId===jPid)updJoy(e);});"
 "const relJoy=e=>{if(e.pointerId===jPid){jPid=null;ctrl.roll=0;ctrl.pitch=0;drawJoy(0,0);pushCtrl();}};"
