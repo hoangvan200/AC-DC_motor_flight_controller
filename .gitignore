@@ -1,0 +1,10 @@
+.pio
+.vscode/
+build/
+fet_wip/
+pcb/.history/
+pcb/*.log
+pcb/*.kicad_prl
+temp/
+*.tmp
+*.bak

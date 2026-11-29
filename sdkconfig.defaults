@@ -1,0 +1,20 @@
+# Default ESP-IDF configuration for DOIT ESP32 DEVKIT V1 (ESP32-WROOM-32, 4MB Flash)
+CONFIG_IDF_TARGET="esp32"
+
+# Match 4MB SPI flash on ESP32-WROOM-32 DevKit V1
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# Use Newlib C library to avoid duplicate picolibc.specs flag in PlatformIO IDF 6.1 builds
+CONFIG_LIBC_NEWLIB=y
+
+# Console over UART0 (CH340 USB-Serial bridge on DevKit V1)
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
+
+# 1ms FreeRTOS tick rate required for 200Hz (5ms) flight control loop
+CONFIG_FREERTOS_HZ=1000
+
+# Enable WebSocket support in esp_http_server for low-latency drone control
+CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_LWIP_MAX_SOCKETS=10
