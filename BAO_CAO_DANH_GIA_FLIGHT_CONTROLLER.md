@@ -41,6 +41,32 @@ Theo README và mã nguồn, cấu hình chính gồm ESP32, MPU6050, bốn moto
 - **Giám sát pin** cần đường đo VBAT an toàn vào ADC (thường qua mạch chia áp và lọc); phải kiểm tra sơ đồ trước khi kết luận có thể bổ sung bằng firmware đơn thuần.
 - **Phát hiện rơi** có thể thử xây dựng từ accelerometer sẵn có, nhưng cần thuật toán lọc, xác nhận theo thời gian, kiểm tra lỗi cảm biến và thử nghiệm an toàn. Việc phục hồi từ trạng thái rơi còn phụ thuộc mức ga, hướng khung, độ cao và khả năng motor; không nên tự động tăng ga chỉ dựa trên một mẫu gia tốc.
 
+### 3.1. Có thể phát triển với phần cứng đang có
+
+Các mục dưới đây không đòi hỏi thêm cảm biến theo cấu hình đã mô tả (ESP32, MPU6050, bốn motor/MOSFET, Wi‑Fi). “Có thể phát triển” không đồng nghĩa đã có trong firmware hoặc đã an toàn để bay; các thay đổi điều khiển motor đều cần kiểm thử có kiểm soát.
+
+| Khả năng có thể bổ sung bằng firmware | Dữ liệu/phần cứng hiện có | Giới hạn cần ghi rõ |
+|---|---|---|
+| **Rate mode**: người lái đặt tốc độ quay roll/pitch thay vì góc nghiêng | Gyro 3 trục MPU6050 và đầu vào joystick | Không tạo giữ vị trí/độ cao; phải hiệu chỉnh gyro, kiểm tra dấu trục và giới hạn góc/tốc độ. |
+| **Cải thiện angle mode**: anti-windup, xử lý bão hòa mixer, lọc gyro, giới hạn setpoint và kiểm soát chuyển chế độ | Gyro + accelerometer MPU6050; trạng thái PWM hiện có | Có thể cải thiện chất lượng điều khiển tư thế, nhưng không thay thế estimator vị trí hoặc cảm biến độ cao. |
+| **Yaw-rate hold** và giảm drift do bias gyro | Tốc độ góc Z của MPU6050 và hiệu chỉnh bias khi calibration | Giữ tốc độ quay gần setpoint, không phải giữ heading tuyệt đối; heading vẫn drift theo thời gian. |
+| **Takeoff assist / tăng ga theo profile open-loop** (ramp, giới hạn thời gian, thao tác xác nhận của người lái) | ESP32 có thể tạo profile PWM; người lái cung cấp lệnh ga | Không biết đã rời đất, độ cao hiện tại hay tốc độ lên; không thể gọi là tự cất cánh theo độ cao. Tăng ga nhanh có thể gây lật/vọt cao và cần thử nghiệm cực kỳ thận trọng. |
+| **Cảnh báo/trạng thái nghi rơi hoặc va chạm** dựa trên gia tốc gần 0g hoặc gia tốc đột biến | Accelerometer 3 trục MPU6050 | Chỉ là heuristic; rung motor, va đập, lỗi I2C hoặc mất nguồn có thể gây nhầm. Không thể xác định độ cao hay bảo đảm phục hồi. Nên bắt đầu bằng ghi nhận/cảnh báo, chưa tự động “cứu” bằng tăng ga. |
+| **Phát hiện lỗi cảm biến và chất lượng dữ liệu tốt hơn** (timeout, dữ liệu bất thường, giá trị đứng yên/lặp lại, bias vượt giới hạn) | Kết quả đọc I2C, gia tốc và gyro MPU6050 | Có thể phát hiện một số lỗi điện tử/phần mềm; không phát hiện chắc chắn motor mất lực hoặc vị trí/độ cao sai nếu không có phép đo tương ứng. |
+| **Phát hiện motor command bất thường / kiểm tra đầu ra** (ga bão hòa, lệch lệnh giữa motor, log duty) | Lệnh PWM và mixer hiện có | Chỉ giám sát lệnh được phát, không đo motor có quay hay tạo lực thực tế; muốn RPM/độ khỏe motor cần cảm biến hoặc telemetry bổ sung. |
+| **Cải thiện failsafe theo trạng thái điều khiển** (mất heartbeat, sensor fault, giới hạn nghiêng, timeout chế độ thử motor) | Watchdog hiện có, IMU, trạng thái arm/DEV và PWM | Failsafe có thể dừng motor hoặc chuyển hành vi đã định trước; không thể thực hiện landing theo độ cao nếu không đo độ cao. |
+| **Chế độ test/arming checklist, log telemetry và tự kiểm tra khi khởi động** | ESP32, IMU, Wi‑Fi/WebSocket và NVS | Có thể phát hiện một số lỗi khởi tạo/cấu hình; không chứng minh được phần cứng công suất, pin hoặc motor hoạt động khỏe nếu không có phép đo bổ sung. |
+| **Cất cánh thủ công mượt hơn** với giới hạn ramp có thể cấu hình và lệnh BOOST có dead-man/timeout | Thanh ga WebSocket và motor PWM hiện có | Đây là trợ giúp thao tác ga cho người điều khiển, không phải takeoff tự động có phản hồi; cần tránh nhầm với altitude hold. |
+
+**Có điều kiện, cần xác minh sơ đồ trước khi coi là không cần phần cứng mới:** cảnh báo điện áp pin chỉ làm được nếu đã có đường VBAT qua chia áp/bảo vệ đến chân ADC ESP32. Không được nối pin LiPo trực tiếp vào GPIO/ADC. Nếu schematic hiện tại không có mạch đo này thì cần bổ sung linh kiện và dây nối.
+
+### 3.2. Không thể làm đáng tin cậy chỉ bằng phần cứng hiện có
+
+- **Giữ vị trí/tọa độ hoặc vận tốc ngang:** cần cảm biến chuyển động/vị trí như GPS hoặc optical flow/vision; MPU6050 không đủ vì sai số tích phân gia tốc trôi nhanh.
+- **Giữ độ cao, xác nhận cất cánh/chạm đất và hạ cánh theo độ cao:** cần barometer và/hoặc rangefinder phù hợp cùng estimator; thay đổi ramp ga đơn thuần không cung cấp phản hồi độ cao.
+- **Return-to-home/geofence:** cần định vị; heading có tham chiếu tuyệt đối cũng cần magnetometer hoặc nguồn heading phù hợp.
+- **Phát hiện motor thực sự không quay/mất lực bằng RPM:** cần phản hồi RPM/telemetry hoặc cảm biến phù hợp; chỉ nhìn duty PWM không cho biết lực đẩy.
+
 ## 4. Các khoảng trống và rủi ro cần ưu tiên
 
 ### P0 — Trước khi bay có người/đồ vật ở gần
