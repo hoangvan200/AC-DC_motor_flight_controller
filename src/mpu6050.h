@@ -21,7 +21,7 @@ extern "C" {
 #define MPU6050_I2C_FREQ_HZ         400000
 #define MPU6050_ADDR_PRIMARY        0x68
 #define MPU6050_ADDR_ALT            0x69
-#define MPU6050_DEFAULT_YAW_DEG     180  /* Verified on frame: 180 deg alignment maps Left->M1+M4, Front->M1+M2 */
+#define MPU6050_DEFAULT_YAW_DEG     180  /* 45-deg frame mount: Nose=1:30, pins on Right(4:30), VCC at Rear(7:30) -> 180 deg aligns +X_d/+Y_d */
 
 typedef struct {
     float roll_deg;        /**< Filtered roll angle in degrees (+ = right wing down) */
@@ -33,6 +33,20 @@ typedef struct {
     bool  healthy;         /**< True when sensor initialized and reading cleanly */
     bool  calibrated;      /**< True after startup gyro calibration */
 } mpu6050_state_t;
+
+typedef struct {
+    uint8_t i2c_addr;      /**< Detected 7-bit I2C address (0x68/0x69, or 0 if not found) */
+    uint8_t who_am_i;      /**< WHO_AM_I register value read during init */
+    bool  healthy;         /**< True when sensor initialized and reading cleanly */
+    bool  calibrated;      /**< True after startup/manual gyro calibration */
+    uint32_t err_count;    /**< Cumulative I2C read error count */
+    int   yaw_align_deg;   /**< Horizontal mounting rotation (0, 90, 180, 270) */
+    float bias_gx;         /**< Calibrated X gyro bias (deg/s) */
+    float bias_gy;         /**< Calibrated Y gyro bias (deg/s) */
+    float bias_gz;         /**< Calibrated Z gyro bias (deg/s) */
+    int   sda_level;       /**< Live SDA pad logic level (0 or 1) */
+    int   scl_level;       /**< Live SCL pad logic level (0 or 1) */
+} mpu6050_diag_t;
 
 /**
  * @brief Initialize I2C master bus and configure MPU-6050 registers.
@@ -68,6 +82,11 @@ esp_err_t mpu6050_update(float dt_sec, mpu6050_state_t *out_state);
  * @brief Reset the underlying I2C master bus after a lockup or timeout.
  */
 esp_err_t mpu6050_reset_bus(void);
+
+/**
+ * @brief Snapshot cached MPU-6050 and I2C GPIO diagnostic details without touching I2C bus.
+ */
+void mpu6050_get_diag(mpu6050_diag_t *out_diag);
 
 #ifdef __cplusplus
 }

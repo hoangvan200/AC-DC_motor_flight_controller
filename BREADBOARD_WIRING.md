@@ -49,10 +49,10 @@ Build four identical high-side driver channels on perfboard/PCB:
 
 | Channel | Frame Position | Spin | ESP32 GPIO | MOSFET | Pull-Up (`G` to `S`) | Diode (`K` to `D`, `A` to `GND`) |
 | :---: | :--- | :---: | :--- | :---: | :---: | :---: |
-| **M1** | Front-Left | **CCW** | **`GPIO 4` (`D4`)** | `Q1` (AOD403) | `R1` (10kΩ) | `D1` (1N5819) |
-| **M2** | Front-Right | **CW** | **`GPIO 16` (`RX2`)** | `Q2` (AOD403) | `R2` (10kΩ) | `D2` (1N5819) |
-| **M3** | Rear-Right | **CCW** | **`GPIO 17` (`TX2`)** | `Q3` (AOD403) | `R3` (10kΩ) | `D3` (1N5819) |
-| **M4** | Rear-Left | **CW** | **`GPIO 18` (`D18`)** | `Q4` (AOD403) | `R4` (10kΩ) | `D4` (1N5819) |
+| **M1** | Front-Left | **CW** | **`GPIO 18` (`D18`)** | `Q4` (AOD403) | `R4` (10kΩ) | `D4` (1N5819) |
+| **M2** | Front-Right | **CCW** | **`GPIO 17` (`TX2`)** | `Q3` (AOD403) | `R3` (10kΩ) | `D3` (1N5819) |
+| **M3** | Rear-Right | **CW** | **`GPIO 16` (`RX2`)** | `Q2` (AOD403) | `R2` (10kΩ) | `D2` (1N5819) |
+| **M4** | Rear-Left | **CCW** | **`GPIO 4` (`D4`)** | `Q1` (AOD403) | `R1` (10kΩ) | `D1` (1N5819) |
 
 ---
 

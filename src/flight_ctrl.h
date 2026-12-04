@@ -70,6 +70,14 @@ typedef struct {
     flight_trim_cfg_t trim;
 } flight_telemetry_t;
 
+typedef struct {
+    flight_telemetry_t telem;
+    mpu6050_diag_t imu;
+    motor_diag_t motor;
+    bool nvs_saved;
+    int64_t uptime_ms;
+} flight_diag_t;
+
 /**
  * @brief Initialize NVS flight config, IMU, motors, and start 200Hz loop task.
  */
@@ -137,6 +145,21 @@ void flight_ctrl_get_telemetry(flight_telemetry_t *out);
  * @brief Convert failsafe reason enum to short ASCII identifier.
  */
 const char *flight_ctrl_fs_reason_str(flight_fs_reason_t reason);
+
+/**
+ * @brief Request an explicit I2C bus reset + MPU-6050 re-probe (disarmed & non-DEV only).
+ */
+bool flight_ctrl_request_imu_probe(void);
+
+/**
+ * @brief Trigger a brief 250ms 12% pulse on one motor (disarmed & non-DEV only).
+ */
+bool flight_ctrl_pulse_motor(int motor_idx);
+
+/**
+ * @brief Snapshot combined flight, IMU, motor, and GPIO hardware diagnostics.
+ */
+void flight_ctrl_get_diag(flight_diag_t *out_diag);
 
 #ifdef __cplusplus
 }

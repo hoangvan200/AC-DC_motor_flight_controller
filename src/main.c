@@ -38,7 +38,7 @@ static const char *TAG = "QUAD_MAIN";
 #define AP_WIFI_TX_PWR_QDBM     78      /* 78 * 0.25 dBm = 19.5 dBm */
 #define TELEMETRY_PERIOD_US     50000   /* 50 ms = 20 Hz telemetry push */
 #define WS_MAX_RX_LEN           512
-#define WS_MAX_TX_PAYLOAD       500
+#define WS_MAX_TX_PAYLOAD       1024
 #define WS_MAX_CONSEC_STALLS    4
 
 #define OWNER_NONE              (-1)
@@ -283,6 +283,71 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
     }
 }
 
+static void send_diag_frame(httpd_handle_t hd, int fd)
+{
+    flight_diag_t d;
+    flight_ctrl_get_diag(&d);
+
+    wifi_sta_list_t sta_list = {0};
+    int sta_num = 0;
+    int min_rssi = 0;
+    if (esp_wifi_ap_get_sta_list(&sta_list) == ESP_OK) {
+        sta_num = sta_list.num;
+        if (sta_list.num > 0) {
+            min_rssi = sta_list.sta[0].rssi;
+            for (int i = 1; i < sta_list.num; i++) {
+                if (sta_list.sta[i].rssi < min_rssi) {
+                    min_rssi = sta_list.sta[i].rssi;
+                }
+            }
+        }
+    }
+
+    int8_t tx_qdbm = AP_WIFI_TX_PWR_QDBM;
+    esp_wifi_get_max_tx_power(&tx_qdbm);
+
+    char msg[768];
+    int len = snprintf(
+        msg, sizeof(msg),
+        "{\"t\":\"diag\",\"up\":%lld,\"heap\":%lu,\"nvs\":%s,\"mi\":%s,"
+        "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"192.168.4.1\",\"ch\":%d,\"tx\":%.1f,\"sta\":%d,\"rssi\":%d},"
+        "\"imu\":{\"ok\":%s,\"cal\":%s,\"addr\":%u,\"who\":%u,\"err\":%lu,\"iy\":%d,\"tmp\":%.1f,"
+        "\"bg\":[%.2f,%.2f,%.2f],\"sda\":%d,\"scl\":%d},"
+        "\"mot\":[{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d},"
+        "{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d},"
+        "{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d},"
+        "{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d}]}",
+        (long long)d.uptime_ms,
+        (unsigned long)esp_get_free_heap_size(),
+        d.nvs_saved ? "true" : "false",
+        d.motor.initialized ? "true" : "false",
+        AP_WIFI_SSID,
+        AP_WIFI_CHANNEL,
+        (float)tx_qdbm * 0.25f,
+        sta_num,
+        min_rssi,
+        d.imu.healthy ? "true" : "false",
+        d.imu.calibrated ? "true" : "false",
+        (unsigned)d.imu.i2c_addr,
+        (unsigned)d.imu.who_am_i,
+        (unsigned long)d.imu.err_count,
+        d.imu.yaw_align_deg,
+        sanitize_float(d.telem.imu_temp_c, 0.0f),
+        sanitize_float(d.imu.bias_gx, 0.0f),
+        sanitize_float(d.imu.bias_gy, 0.0f),
+        sanitize_float(d.imu.bias_gz, 0.0f),
+        d.imu.sda_level,
+        d.imu.scl_level,
+        d.motor.gpio[0], sanitize_float(d.telem.motor_out[0], 0.0f), (unsigned long)d.motor.hw_duty[0], d.motor.pad_level[0],
+        d.motor.gpio[1], sanitize_float(d.telem.motor_out[1], 0.0f), (unsigned long)d.motor.hw_duty[1], d.motor.pad_level[1],
+        d.motor.gpio[2], sanitize_float(d.telem.motor_out[2], 0.0f), (unsigned long)d.motor.hw_duty[2], d.motor.pad_level[2],
+        d.motor.gpio[3], sanitize_float(d.telem.motor_out[3], 0.0f), (unsigned long)d.motor.hw_duty[3], d.motor.pad_level[3]);
+
+    if (len > 0 && len < (int)sizeof(msg)) {
+        ws_send_text_nonblock(hd, fd, msg, (size_t)len);
+    }
+}
+
 static esp_err_t ws_open_cb(httpd_handle_t hd, int sockfd)
 {
     (void)hd;
@@ -480,6 +545,11 @@ static esp_err_t ws_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
+    if (strcmp(type, "diag") == 0) {
+        send_diag_frame(req->handle, fd);
+        return ESP_OK;
+    }
+
     if (strcmp(type, "p") == 0) {
         /* Immediate ping reply for accurate per-client RTT measurement */
         uint32_t ts = 0;
@@ -621,6 +691,22 @@ static esp_err_t ws_handler(httpd_req_t *req)
         float spd = 0.0f;
         if (json_get_int(buf, "m", &m_idx) && json_get_float(buf, "s", &spd)) {
             flight_ctrl_set_motor_test(m_idx, spd);
+        }
+        return ESP_OK;
+    }
+
+    if (strcmp(type, "probe") == 0) {
+        if (!cur.armed && !cur.dev_mode && client_has_control_lock(fd)) {
+            flight_ctrl_request_imu_probe();
+        }
+        return ESP_OK;
+    }
+
+    if (strcmp(type, "pulse") == 0) {
+        if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
+        int m_idx = -1;
+        if (json_get_int(buf, "m", &m_idx)) {
+            flight_ctrl_pulse_motor(m_idx);
         }
         return ESP_OK;
     }

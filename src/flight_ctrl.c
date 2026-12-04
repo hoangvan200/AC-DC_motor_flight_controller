@@ -44,6 +44,10 @@ typedef struct {
 
 static SemaphoreHandle_t s_lock = NULL;
 static volatile bool s_calib_requested = false;
+static volatile bool s_probe_requested = false;
+static bool s_nvs_saved = false;
+static int s_pulse_motor = -1;
+static int64_t s_pulse_until_us = 0;
 static int64_t s_last_heartbeat_us = 0;
 
 /* Store un-expo'd raw stick inputs so partial control packets never double-expo */
@@ -146,6 +150,7 @@ static void load_cfg_from_nvs(void)
         sanitize_trim_cfg(&blob.trim);
         s_state.pid = blob.pid;
         s_state.trim = blob.trim;
+        s_nvs_saved = true;
         mpu6050_set_yaw_deg(s_state.trim.imu_yaw_deg);
         ESP_LOGI(TAG, "Loaded PID/Trim from NVS (kp=%.2f cap=%.0f%% imu_yaw=%d)",
                  s_state.pid.kp_rp, s_state.pid.max_throttle, s_state.trim.imu_yaw_deg);
@@ -179,6 +184,10 @@ static void save_cfg_to_nvs(const flight_pid_cfg_t *pid, const flight_trim_cfg_t
 
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to commit NVS config: %s", esp_err_to_name(err));
+    } else {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_nvs_saved = true;
+        xSemaphoreGive(s_lock);
     }
 }
 
@@ -234,10 +243,10 @@ static void compute_dev_tilt_outputs(float roll_deg, float pitch_deg, float out[
     const float k = 0.70710678f;
 
     float arm_tilt[MOTOR_COUNT] = {
-        k * ( down_front - down_right), /* M1 FL (12 o'clock) */
-        k * ( down_front + down_right), /* M2 FR (03 o'clock) */
-        k * (-down_front + down_right), /* M3 RR (06 o'clock) */
-        k * (-down_front - down_right), /* M4 RL (09 o'clock) */
+        k * ( down_front - down_right), /* M1 FL (10:30 flight, 12h diagram / GPIO 18) */
+        k * ( down_front + down_right), /* M2 FR (01:30 flight, 03h diagram / GPIO 17) */
+        k * (-down_front + down_right), /* M3 RR (04:30 flight, 06h diagram / GPIO 16) */
+        k * (-down_front - down_right), /* M4 RL (07:30 flight, 09h diagram / GPIO 4)  */
     };
 
     for (int i = 0; i < MOTOR_COUNT; i++) {
@@ -269,17 +278,30 @@ static void flight_task(void *arg)
 
     while (1) {
         bool do_cal = false;
+        bool do_probe = false;
         xSemaphoreTake(s_lock, portMAX_DELAY);
         if (s_calib_requested) {
             if (!s_state.armed && !s_state.dev_mode) {
                 do_cal = true;
                 s_state.imu_calibrating = true;
                 s_state.imu_calibrated = false;
+                s_pulse_motor = -1;
+                s_pulse_until_us = 0;
                 memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
                 memset(s_state.motor_out, 0, sizeof(s_state.motor_out));
                 motor_driver_stop_all();
             }
             s_calib_requested = false;
+        } else if (s_probe_requested) {
+            if (!s_state.armed && !s_state.dev_mode && !s_state.imu_calibrating) {
+                do_probe = true;
+                s_pulse_motor = -1;
+                s_pulse_until_us = 0;
+                memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
+                memset(s_state.motor_out, 0, sizeof(s_state.motor_out));
+                motor_driver_stop_all();
+            }
+            s_probe_requested = false;
         }
         xSemaphoreGive(s_lock);
 
@@ -289,6 +311,18 @@ static void flight_task(void *arg)
             s_state.imu_calibrated = (cal_err == ESP_OK);
             s_state.imu_calibrating = false;
             xSemaphoreGive(s_lock);
+            prev_us = esp_timer_get_time();
+            last_wake = xTaskGetTickCount();
+        } else if (do_probe) {
+            mpu6050_reset_bus();
+            esp_err_t probe_err = mpu6050_init();
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            s_state.imu_ok = (probe_err == ESP_OK);
+            if (!s_state.imu_ok) {
+                s_state.imu_calibrated = false;
+            }
+            xSemaphoreGive(s_lock);
+            imu_err_streak = 0;
             prev_us = esp_timer_get_time();
             last_wake = xTaskGetTickCount();
         }
@@ -427,11 +461,11 @@ static void flight_task(void *arg)
                     yaw_corr = clampf(yaw_corr, -PID_CORR_LIMIT, PID_CORR_LIMIT);
 
                     float thr = s_state.throttle_ramped;
-                    /* Quad-X Props-Out mixer: M1(FL,CCW), M2(FR,CW), M3(RR,CCW), M4(RL,CW) */
-                    out[0] = clampf(thr + pitch_corr + roll_corr + yaw_corr, 0.0f, 100.0f);
-                    out[1] = clampf(thr + pitch_corr - roll_corr - yaw_corr, 0.0f, 100.0f);
-                    out[2] = clampf(thr - pitch_corr - roll_corr + yaw_corr, 0.0f, 100.0f);
-                    out[3] = clampf(thr - pitch_corr + roll_corr - yaw_corr, 0.0f, 100.0f);
+                    /* Quad-X Props-In mixer: M1(FL,CW), M2(FR,CCW), M3(RR,CW), M4(RL,CCW) */
+                    out[0] = clampf(thr + pitch_corr + roll_corr - yaw_corr, 0.0f, 100.0f);
+                    out[1] = clampf(thr + pitch_corr - roll_corr + yaw_corr, 0.0f, 100.0f);
+                    out[2] = clampf(thr - pitch_corr - roll_corr - yaw_corr, 0.0f, 100.0f);
+                    out[3] = clampf(thr - pitch_corr + roll_corr + yaw_corr, 0.0f, 100.0f);
                 }
             }
         } else if (s_state.dev_mode) {
@@ -444,8 +478,17 @@ static void flight_task(void *arg)
             pitch_int = 0.0f;
             s_state.throttle_ramped = 0.0f;
             s_state.failsafe_landing = false;
-            for (int i = 0; i < MOTOR_COUNT; i++) {
-                out[i] = clampf(s_state.test_motor[i], 0.0f, FLIGHT_TEST_MAX_PCT);
+            if (s_pulse_motor >= 0 && s_pulse_motor < MOTOR_COUNT) {
+                if (now_us < s_pulse_until_us) {
+                    out[s_pulse_motor] = 12.0f;
+                } else {
+                    s_pulse_motor = -1;
+                    s_pulse_until_us = 0;
+                }
+            } else {
+                for (int i = 0; i < MOTOR_COUNT; i++) {
+                    out[i] = clampf(s_state.test_motor[i], 0.0f, FLIGHT_TEST_MAX_PCT);
+                }
             }
         }
 
@@ -518,6 +561,8 @@ bool flight_ctrl_set_armed(bool arm)
             s_state.throttle_target <= 5.0f &&
             fabsf(s_state.roll_deg) < 25.0f && fabsf(s_state.pitch_deg) < 25.0f) {
             memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
+            s_pulse_motor = -1;
+            s_pulse_until_us = 0;
             reset_flight_setpoints_locked();
             s_state.failsafe_tripped = false;
             s_state.failsafe_landing = false;
@@ -550,6 +595,8 @@ bool flight_ctrl_set_dev_mode(bool enable)
         if (!s_state.armed && !s_state.failsafe_landing && !s_state.imu_calibrating &&
             s_state.imu_ok && s_state.imu_calibrated) {
             memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
+            s_pulse_motor = -1;
+            s_pulse_until_us = 0;
             reset_flight_setpoints_locked();
             s_state.failsafe_tripped = false;
             s_state.fs_reason = FLIGHT_FS_NONE;
@@ -580,6 +627,8 @@ void flight_ctrl_emergency_stop(void)
         s_state.fs_reason = FLIGHT_FS_ESTOP;
     }
     reset_flight_setpoints_locked();
+    s_pulse_motor = -1;
+    s_pulse_until_us = 0;
     memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
     memset(s_state.motor_out, 0, sizeof(s_state.motor_out));
     motor_driver_stop_all();
@@ -699,12 +748,52 @@ bool flight_ctrl_calibrate_imu(void)
     return ok;
 }
 
+bool flight_ctrl_request_imu_probe(void)
+{
+    bool ok = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_state.armed && !s_state.dev_mode && !s_state.failsafe_landing && !s_state.imu_calibrating) {
+        s_probe_requested = true;
+        ok = true;
+    }
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
+bool flight_ctrl_pulse_motor(int motor_idx)
+{
+    if (motor_idx < 0 || motor_idx >= MOTOR_COUNT) return false;
+    bool ok = false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!s_state.armed && !s_state.dev_mode && !s_state.failsafe_landing && !s_state.imu_calibrating) {
+        memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
+        s_pulse_motor = motor_idx;
+        s_pulse_until_us = esp_timer_get_time() + 250000LL;
+        ok = true;
+    }
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
 void flight_ctrl_get_telemetry(flight_telemetry_t *out)
 {
     if (!out) return;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memcpy(out, &s_state, sizeof(*out));
     xSemaphoreGive(s_lock);
+}
+
+void flight_ctrl_get_diag(flight_diag_t *out_diag)
+{
+    if (!out_diag) return;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    memcpy(&out_diag->telem, &s_state, sizeof(out_diag->telem));
+    out_diag->nvs_saved = s_nvs_saved;
+    xSemaphoreGive(s_lock);
+
+    mpu6050_get_diag(&out_diag->imu);
+    motor_driver_get_diag(&out_diag->motor);
+    out_diag->uptime_ms = esp_timer_get_time() / 1000LL;
 }
 
 const char *flight_ctrl_fs_reason_str(flight_fs_reason_t reason)

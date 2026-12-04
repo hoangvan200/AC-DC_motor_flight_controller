@@ -10,7 +10,7 @@ Hệ thống điều khiển bay quadcopter mini sử dụng **DOIT ESP32 DEVKIT
 | :--- | :--- | :--- |
 | **Vi điều khiển** | DOIT ESP32 DEVKIT V1 (`ESP32-WROOM-32`, 4MB Flash) | SoftAP `19.5 dBm`, tắt tiết kiệm pin Wi-Fi (`WIFI_PS_NONE`) |
 | **Cảm biến IMU** | MPU-6050 (GY-521), I2C `400kHz`, địa chỉ `0x68` | `SDA = GPIO 21`, `SCL = GPIO 22`, `AD0 = GND`; đặt phẳng: `+Y` hướng mũi, `+X` sang phải, `+Z` lên trên |
-| **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm | `M1` Trước-Trái (**CCW**, `GPIO 4`) · `M2` Trước-Phải (**CW**, `GPIO 16`) · `M3` Sau-Phải (**CCW**, `GPIO 17`) · `M4` Sau-Trái (**CW**, `GPIO 18`) |
+| **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm (Props-In) | `M1` Trước-Trái (**CW**, `GPIO 18`) · `M2` Trước-Phải (**CCW**, `GPIO 17`) · `M3` Sau-Phải (**CW**, `GPIO 16`) · `M4` Sau-Trái (**CCW**, `GPIO 4`) |
 | **Mạch công suất** | 4× P-MOSFET **AOD403** (`[G-D-S]`) + 4× trở kéo **10kΩ** + 4× diode **1N5819** | PWM `15kHz` đảo pha (LOW = mở, HIGH = khóa); vạch bạc Cathode `1N5819` nối vào `[D]` / Motor `(+)` |
 | **Nguồn & Pin** | Pin **R-Line 1S 3.7V 500mAh 95C** qua jack **XT30** + **MT3608** + 2× tụ **220µF/10V** | Bus `VBAT` cấp thẳng `[S]` MOSFET bằng dây `18–20 AWG`; `MT3608` tăng áp lên đúng **`5.00V`** cấp chân `VIN` ESP32 |
 

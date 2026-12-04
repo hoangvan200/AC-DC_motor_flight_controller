@@ -13,6 +13,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/i2c_master.h"
+#include "driver/gpio.h"
 #include "esp_log.h"
 
 static const char *TAG = "MPU6050";
@@ -42,6 +43,9 @@ static float s_pitch_deg = 0.0f;
 static bool  s_healthy = false;
 static bool  s_calibrated = false;
 static int   s_yaw_offset_deg = MPU6050_DEFAULT_YAW_DEG;
+static uint8_t  s_found_addr = 0;
+static uint8_t  s_who_am_i = 0;
+static uint32_t s_err_count = 0;
 
 static int normalize_yaw_deg(int yaw_deg)
 {
@@ -149,9 +153,12 @@ esp_err_t mpu6050_init(void)
         found_addr = MPU6050_ADDR_ALT;
     } else {
         ESP_LOGD(TAG, "MPU-6050 not detected on SDA=%d SCL=%d", MPU6050_I2C_SDA_GPIO, MPU6050_I2C_SCL_GPIO);
+        s_found_addr = 0;
+        s_who_am_i = 0;
         s_healthy = false;
         return ESP_ERR_NOT_FOUND;
     }
+    s_found_addr = (uint8_t)found_addr;
 
     if (s_dev_handle != NULL) {
         i2c_master_bus_rm_device(s_dev_handle);
@@ -174,9 +181,11 @@ esp_err_t mpu6050_init(void)
     err = mpu_read_regs(REG_WHO_AM_I, &who_am_i, 1);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Failed to read WHO_AM_I: %s", esp_err_to_name(err));
+        s_who_am_i = 0;
         s_healthy = false;
         return err;
     }
+    s_who_am_i = who_am_i;
     if (who_am_i == 0x00 || who_am_i == 0xFF) {
         ESP_LOGE(TAG, "Invalid WHO_AM_I=0x%02X at 0x%02X", who_am_i, found_addr);
         s_healthy = false;
@@ -307,6 +316,7 @@ esp_err_t mpu6050_update(float dt_sec, mpu6050_state_t *out_state)
     uint8_t raw[14];
     esp_err_t err = mpu_read_regs(REG_ACCEL_XOUT_H, raw, sizeof(raw));
     if (err != ESP_OK) {
+        s_err_count++;
         if (out_state) {
             out_state->healthy = false;
         }
@@ -364,4 +374,20 @@ esp_err_t mpu6050_update(float dt_sec, mpu6050_state_t *out_state)
         out_state->calibrated      = s_calibrated;
     }
     return ESP_OK;
+}
+
+void mpu6050_get_diag(mpu6050_diag_t *out_diag)
+{
+    if (!out_diag) return;
+    out_diag->i2c_addr      = s_found_addr;
+    out_diag->who_am_i      = s_who_am_i;
+    out_diag->healthy       = s_healthy;
+    out_diag->calibrated    = s_calibrated;
+    out_diag->err_count     = s_err_count;
+    out_diag->yaw_align_deg = s_yaw_offset_deg;
+    out_diag->bias_gx       = s_gx_bias;
+    out_diag->bias_gy       = s_gy_bias;
+    out_diag->bias_gz       = s_gz_bias;
+    out_diag->sda_level     = gpio_get_level(MPU6050_I2C_SDA_GPIO);
+    out_diag->scl_level     = gpio_get_level(MPU6050_I2C_SCL_GPIO);
 }

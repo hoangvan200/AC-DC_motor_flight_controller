@@ -10,6 +10,7 @@
 #include "esp_log.h"
 
 static const char *TAG = "MOTOR_DRV";
+static bool s_initialized = false;
 
 #define LEDC_MODE           LEDC_LOW_SPEED_MODE
 #define LEDC_TIMER          LEDC_TIMER_0
@@ -75,6 +76,8 @@ esp_err_t motor_driver_init(void)
             .hpoint = 0,
         };
         ESP_ERROR_CHECK(ledc_channel_config(&ch_cfg));
+        /* Keep IO_MUX input path enabled so gpio_get_level() reads actual pad voltage */
+        gpio_input_enable(s_motor_gpios[i]);
     }
 
     esp_err_t fade_err = ledc_fade_func_install(0);
@@ -82,6 +85,7 @@ esp_err_t motor_driver_init(void)
         ESP_ERROR_CHECK(fade_err);
     }
 
+    s_initialized = true;
     ESP_LOGI(TAG, "Initialized 4x 15kHz inverted LEDC channels on GPIO [%d, %d, %d, %d]",
              s_motor_gpios[0], s_motor_gpios[1], s_motor_gpios[2], s_motor_gpios[3]);
     return ESP_OK;
@@ -99,5 +103,16 @@ void motor_driver_stop_all(void)
 {
     for (int i = 0; i < MOTOR_COUNT; i++) {
         ledc_set_duty_and_update(LEDC_MODE, s_ledc_channels[i], LEDC_FULL_OFF_DUTY, 0);
+    }
+}
+
+void motor_driver_get_diag(motor_diag_t *out_diag)
+{
+    if (!out_diag) return;
+    out_diag->initialized = s_initialized;
+    for (int i = 0; i < MOTOR_COUNT; i++) {
+        out_diag->gpio[i] = s_motor_gpios[i];
+        out_diag->hw_duty[i] = s_initialized ? ledc_get_duty(LEDC_MODE, s_ledc_channels[i]) : 0U;
+        out_diag->pad_level[i] = gpio_get_level(s_motor_gpios[i]);
     }
 }
