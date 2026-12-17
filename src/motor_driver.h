@@ -15,11 +15,11 @@ extern "C" {
 
 #define MOTOR_COUNT             4
 
-/* Quad-X Props-In GPIO assignments on DOIT ESP32 DEVKIT V1 (Nose at 1:30 between old M3/M4) */
-#define MOTOR_M1_FL_GPIO        18   /* Front-Left  (CW)  - physical 12h arm (old M4 wire) */
-#define MOTOR_M2_FR_GPIO        17   /* Front-Right (CCW) - physical 03h arm (old M3 wire) */
-#define MOTOR_M3_RR_GPIO        16   /* Rear-Right  (CW)  - physical 06h arm (old M2 wire) */
-#define MOTOR_M4_RL_GPIO        4    /* Rear-Left   (CCW) - physical 09h arm (old M1 wire) */
+/* Quad-X Props-In GPIO assignments on ESP32-C3 SuperMini Plus (safe PWM GPIOs, avoiding strapping 2/8/9 & I2C 6/7) */
+#define MOTOR_M1_FL_GPIO        3    /* Front-Left  (CW)  */
+#define MOTOR_M2_FR_GPIO        4    /* Front-Right (CCW) */
+#define MOTOR_M3_RR_GPIO        5    /* Rear-Right  (CW)  */
+#define MOTOR_M4_RL_GPIO        10   /* Rear-Left   (CCW) */
 
 #define MOTOR_PWM_FREQ_HZ       15000
 

@@ -1,8 +1,8 @@
 /**
  * @file main.c
- * @brief ESP32-WROOM-32 DevKit V1 Quad-8520 SoftAP Low-Latency WebSocket Flight Controller
+ * @brief ESP32-C3 SuperMini Plus Quad-8520 SoftAP Low-Latency WebSocket Flight Controller
  * @details 4x Coreless 8520 motors (75mm props) via AOD403 P-MOSFETs, MPU-6050 200Hz PID,
- *          MT3608 5V boost, XT30 + R-Line 1S 95C LiPo, non-blocking WS & 50ms telemetry + RSSI.
+ *          GY-MP280 (BMP280) barometric altitude hold + 50cm auto-takeoff, non-blocking WS & 50ms telemetry.
  */
 
 #include <stdio.h>
@@ -27,18 +27,19 @@
 #include "esp_http_server.h"
 #include "lwip/sockets.h"
 #include "flight_ctrl.h"
+#include "i2c_bus.h"
 #include "web_ui.h"
 
 static const char *TAG = "QUAD_MAIN";
 
-#define AP_WIFI_SSID            "ESP32-Quad-Control"
+#define AP_WIFI_SSID            "ESP32-FC"
 #define AP_WIFI_PASS            ""
 #define AP_MAX_CONN             4
 #define AP_WIFI_CHANNEL         6
 #define AP_WIFI_TX_PWR_QDBM     78      /* 78 * 0.25 dBm = 19.5 dBm */
 #define TELEMETRY_PERIOD_US     50000   /* 50 ms = 20 Hz telemetry push */
 #define WS_MAX_RX_LEN           512
-#define WS_MAX_TX_PAYLOAD       1024
+#define WS_MAX_TX_PAYLOAD       1536
 #define WS_MAX_CONSEC_STALLS    4
 
 #define OWNER_NONE              (-1)
@@ -260,12 +261,13 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
     flight_telemetry_t t;
     flight_ctrl_get_telemetry(&t);
 
-    char msg[320];
+    char msg[512];
     int len = snprintf(
         msg, sizeof(msg),
         "{\"t\":\"hi\",\"id\":%d,"
         "\"pid\":{\"kp\":%.2f,\"ki\":%.2f,\"kd\":%.2f,\"ky\":%.2f,\"mx\":%.0f},"
-        "\"trim\":{\"r\":%.1f,\"p\":%.1f,\"y\":%.1f,\"ex\":%.2f,\"iy\":%d}}",
+        "\"trim\":{\"r\":%.1f,\"p\":%.1f,\"y\":%.1f,\"ex\":%.2f,\"iy\":%d,\"im\":%d},"
+        "\"alt\":{\"akp\":%.1f,\"aki\":%.1f,\"akd\":%.1f,\"hov\":%.0f,\"tk\":%.0f}}",
         fd,
         sanitize_float(t.pid.kp_rp, 0.65f),
         sanitize_float(t.pid.ki_rp, 0.08f),
@@ -276,7 +278,13 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
         sanitize_float(t.trim.pitch_deg, 0.0f),
         sanitize_float(t.trim.yaw_dps, 0.0f),
         sanitize_float(t.trim.expo, 0.30f),
-        t.trim.imu_yaw_deg);
+        t.trim.imu_yaw_deg,
+        t.trim.imu_mount,
+        sanitize_float(t.alt_cfg.kp_alt, 18.0f),
+        sanitize_float(t.alt_cfg.ki_alt, 6.0f),
+        sanitize_float(t.alt_cfg.kd_alt, 12.0f),
+        sanitize_float(t.alt_cfg.hover_thr_pct, 45.0f),
+        sanitize_float(t.alt_cfg.takeoff_alt_m * 100.0f, 50.0f));
 
     if (len > 0 && len < (int)sizeof(msg)) {
         ws_send_text_nonblock(hd, fd, msg, (size_t)len);
@@ -306,13 +314,14 @@ static void send_diag_frame(httpd_handle_t hd, int fd)
     int8_t tx_qdbm = AP_WIFI_TX_PWR_QDBM;
     esp_wifi_get_max_tx_power(&tx_qdbm);
 
-    char msg[768];
+    char msg[1152];
     int len = snprintf(
         msg, sizeof(msg),
         "{\"t\":\"diag\",\"up\":%lld,\"heap\":%lu,\"nvs\":%s,\"mi\":%s,"
         "\"wifi\":{\"ssid\":\"%s\",\"ip\":\"192.168.4.1\",\"ch\":%d,\"tx\":%.1f,\"sta\":%d,\"rssi\":%d},"
-        "\"imu\":{\"ok\":%s,\"cal\":%s,\"addr\":%u,\"who\":%u,\"err\":%lu,\"iy\":%d,\"tmp\":%.1f,"
-        "\"bg\":[%.2f,%.2f,%.2f],\"sda\":%d,\"scl\":%d},"
+        "\"imu\":{\"ok\":%s,\"cal\":%s,\"addr\":%u,\"who\":%u,\"err\":%lu,\"iy\":%d,\"im\":%d,\"az\":%.2f,\"tmp\":%.1f,"
+        "\"bg\":[%.2f,%.2f,%.2f],\"sda\":%d,\"scl\":%d,\"sg\":%d,\"cg\":%d},"
+        "\"baro\":{\"ok\":%s,\"addr\":%u,\"id\":%u,\"err\":%lu,\"prs\":%.2f,\"ref\":%.2f,\"alt\":%.2f,\"tmp\":%.1f},"
         "\"mot\":[{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d},"
         "{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d},"
         "{\"g\":%d,\"o\":%.1f,\"d\":%lu,\"p\":%d},"
@@ -332,12 +341,24 @@ static void send_diag_frame(httpd_handle_t hd, int fd)
         (unsigned)d.imu.who_am_i,
         (unsigned long)d.imu.err_count,
         d.imu.yaw_align_deg,
+        d.imu.mount_mode,
+        sanitize_float(d.imu.az_g, 0.0f),
         sanitize_float(d.telem.imu_temp_c, 0.0f),
         sanitize_float(d.imu.bias_gx, 0.0f),
         sanitize_float(d.imu.bias_gy, 0.0f),
         sanitize_float(d.imu.bias_gz, 0.0f),
         d.imu.sda_level,
         d.imu.scl_level,
+        I2C_BUS_SDA_GPIO,
+        I2C_BUS_SCL_GPIO,
+        d.baro.healthy ? "true" : "false",
+        (unsigned)d.baro.i2c_addr,
+        (unsigned)d.baro.chip_id,
+        (unsigned long)d.baro.err_count,
+        sanitize_float(d.baro.pressure_hpa, 0.0f),
+        sanitize_float(d.baro.ref_hpa, 0.0f),
+        sanitize_float(d.baro.altitude_m, 0.0f),
+        sanitize_float(d.baro.temp_c, 0.0f),
         d.motor.gpio[0], sanitize_float(d.telem.motor_out[0], 0.0f), (unsigned long)d.motor.hw_duty[0], d.motor.pad_level[0],
         d.motor.gpio[1], sanitize_float(d.telem.motor_out[1], 0.0f), (unsigned long)d.motor.hw_duty[1], d.motor.pad_level[1],
         d.motor.gpio[2], sanitize_float(d.telem.motor_out[2], 0.0f), (unsigned long)d.motor.hw_duty[2], d.motor.pad_level[2],
@@ -431,13 +452,17 @@ static void telemetry_work_cb(void *arg)
     xSemaphoreGive(s_ws_lock);
 
     int rssi = sample_ap_rssi_dbm();
+    bool is_hold = (t.alt_mode == FLIGHT_ALT_HOLD);
+    bool is_tkof = (t.alt_mode == FLIGHT_ALT_TAKEOFF_SPINUP || t.alt_mode == FLIGHT_ALT_TAKEOFF_CLIMB);
 
-    char json[384];
+    char json[576];
     int len = snprintf(
         json, sizeof(json),
         "{\"t\":\"tel\",\"armed\":%s,\"dev\":%s,\"fsl\":%s,\"fs\":%s,\"fsr\":\"%s\","
-        "\"imu\":%s,\"cal\":%s,\"caling\":%s,\"cap\":%.0f,\"own\":%d,\"rssi\":%d,"
-        "\"thrr\":%.1f,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"tmp\":%.1f,"
+        "\"imu\":%s,\"cal\":%s,\"caling\":%s,\"baro\":%s,\"vbok\":%s,\"hold\":%s,\"tkof\":%s,\"am\":\"%s\","
+        "\"cap\":%.0f,\"own\":%d,\"rssi\":%d,"
+        "\"thrr\":%.1f,\"roll\":%.1f,\"pitch\":%.1f,\"yaw\":%.1f,\"tmp\":%.1f,\"vbat\":%.2f,"
+        "\"prs\":%.2f,\"btmp\":%.1f,\"alt\":%.2f,\"talt\":%.2f,\"vz\":%.2f,"
         "\"m\":[%.1f,%.1f,%.1f,%.1f]}",
         t.armed ? "true" : "false",
         t.dev_mode ? "true" : "false",
@@ -447,6 +472,11 @@ static void telemetry_work_cb(void *arg)
         t.imu_ok ? "true" : "false",
         t.imu_calibrated ? "true" : "false",
         t.imu_calibrating ? "true" : "false",
+        t.baro_ok ? "true" : "false",
+        t.vbat_ok ? "true" : "false",
+        is_hold ? "true" : "false",
+        is_tkof ? "true" : "false",
+        flight_ctrl_alt_mode_str(t.alt_mode),
         sanitize_float(t.pid.max_throttle, FLIGHT_DEFAULT_MAX_PCT),
         owner_fd,
         rssi,
@@ -455,6 +485,12 @@ static void telemetry_work_cb(void *arg)
         sanitize_float(t.pitch_deg, 0.0f),
         sanitize_float(t.yaw_rate_dps, 0.0f),
         sanitize_float(t.imu_temp_c, 0.0f),
+        sanitize_float(t.vbat_v, 0.0f),
+        sanitize_float(t.pressure_hpa, 0.0f),
+        sanitize_float(t.baro_temp_c, 0.0f),
+        sanitize_float(t.alt_m, 0.0f),
+        sanitize_float(t.target_alt_m, 0.50f),
+        sanitize_float(t.vz_mps, 0.0f),
         sanitize_float(t.motor_out[0], 0.0f),
         sanitize_float(t.motor_out[1], 0.0f),
         sanitize_float(t.motor_out[2], 0.0f),
@@ -652,6 +688,56 @@ static esp_err_t ws_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
+    if (strcmp(type, "hold") == 0) {
+        int v = 0;
+        if (!json_get_int(buf, "v", &v)) return ESP_OK;
+        if (!client_has_control_lock(fd)) return ESP_OK;
+        flight_ctrl_set_pos_hold(v != 0);
+        return ESP_OK;
+    }
+
+    if (strcmp(type, "tkof") == 0) {
+        if (!client_has_control_lock(fd)) return ESP_OK;
+        if (flight_ctrl_start_auto_takeoff()) {
+            xSemaphoreTake(s_ws_lock, portMAX_DELAY);
+            s_owner_ws_fd = fd;
+            xSemaphoreGive(s_ws_lock);
+            ESP_LOGI(TAG, "AUTO TAKEOFF started via WS fd=%d", fd);
+        }
+        return ESP_OK;
+    }
+
+    if (strcmp(type, "land") == 0) {
+        if (!client_has_control_lock(fd)) return ESP_OK;
+        flight_ctrl_start_auto_land();
+        return ESP_OK;
+    }
+
+    if (strcmp(type, "zalt") == 0) {
+        if (!cur.armed && !cur.dev_mode && client_has_control_lock(fd)) {
+            flight_ctrl_zero_baro();
+        }
+        return ESP_OK;
+    }
+
+    if (strcmp(type, "altcfg") == 0) {
+        if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
+
+        flight_alt_cfg_t ac = cur.alt_cfg;
+        json_get_float(buf, "akp", &ac.kp_alt);
+        json_get_float(buf, "aki", &ac.ki_alt);
+        json_get_float(buf, "akd", &ac.kd_alt);
+        json_get_float(buf, "hov", &ac.hover_thr_pct);
+        float tk_cm = ac.takeoff_alt_m * 100.0f;
+        if (json_get_float(buf, "tk", &tk_cm)) {
+            ac.takeoff_alt_m = tk_cm / 100.0f;
+        }
+        if (flight_ctrl_set_alt_cfg(&ac)) {
+            send_hello_frame(req->handle, fd);
+        }
+        return ESP_OK;
+    }
+
     if (strcmp(type, "pid") == 0) {
         if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
 
@@ -678,6 +764,10 @@ static esp_err_t ws_handler(httpd_req_t *req)
         int iy = trim.imu_yaw_deg;
         if (json_get_int(buf, "iy", &iy)) {
             trim.imu_yaw_deg = iy;
+        }
+        int im = trim.imu_mount;
+        if (json_get_int(buf, "im", &im)) {
+            trim.imu_mount = im;
         }
         if (flight_ctrl_set_trim(&trim)) {
             send_hello_frame(req->handle, fd);
@@ -819,8 +909,8 @@ static void wifi_init_softap(void)
 void app_main(void)
 {
     ESP_LOGI(TAG, "================================================");
-    ESP_LOGI(TAG, "ESP32-WROOM-32 DevKit V1 Quad-8520 Controller");
-    ESP_LOGI(TAG, "WebSocket 20Hz Telemetry + Soft-Land + NVS + XT30");
+    ESP_LOGI(TAG, "ESP32-C3 SuperMini Plus Quad-8520 Controller");
+    ESP_LOGI(TAG, "GY-MP280 Alt-Hold + 50cm Auto-Takeoff + WS 20Hz");
     ESP_LOGI(TAG, "================================================");
 
     esp_err_t ret = nvs_flash_init();

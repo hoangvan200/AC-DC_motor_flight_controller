@@ -12,16 +12,25 @@
 #include <stdint.h>
 #include "esp_err.h"
 
+#include "i2c_bus.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-#define MPU6050_I2C_SDA_GPIO        21
-#define MPU6050_I2C_SCL_GPIO        22
-#define MPU6050_I2C_FREQ_HZ         400000
+#define MPU6050_I2C_SDA_GPIO        I2C_BUS_SDA_GPIO
+#define MPU6050_I2C_SCL_GPIO        I2C_BUS_SCL_GPIO
+#define MPU6050_I2C_FREQ_HZ         I2C_BUS_FREQ_HZ
 #define MPU6050_ADDR_PRIMARY        0x68
 #define MPU6050_ADDR_ALT            0x69
 #define MPU6050_DEFAULT_YAW_DEG     180  /* 45-deg frame mount: Nose=1:30, pins on Right(4:30), VCC at Rear(7:30) -> 180 deg aligns +X_d/+Y_d */
+
+typedef enum {
+    MPU6050_MOUNT_NORMAL = 0,     /**< Chip facing up (standard ENU +Z up) */
+    MPU6050_MOUNT_FLIP_180 = 1,   /**< Chip facing down (180-deg roll flip: -X, +Y, -Z) */
+    MPU6050_MOUNT_INV_PITCH = 2,  /**< Face-up mount with Pitch axis inverted (-Y, -gx) */
+    MPU6050_MOUNT_INV_ROLL = 3,   /**< Face-up mount with Roll axis inverted (-X, -gy) */
+} mpu6050_mount_mode_t;
 
 typedef struct {
     float roll_deg;        /**< Filtered roll angle in degrees (+ = right wing down) */
@@ -29,6 +38,9 @@ typedef struct {
     float roll_rate_dps;   /**< Gyro roll rate in deg/s */
     float pitch_rate_dps;  /**< Gyro pitch rate in deg/s */
     float yaw_rate_cw_dps; /**< Gyro yaw rate clockwise in deg/s (+ = nose right) */
+    float ax_g;            /**< Drone-frame X acceleration in g (+ = right) */
+    float ay_g;            /**< Drone-frame Y acceleration in g (+ = forward) */
+    float az_g;            /**< Drone-frame Z acceleration in g (+ = up) */
     float temp_c;          /**< Die temperature in Celsius */
     bool  healthy;         /**< True when sensor initialized and reading cleanly */
     bool  calibrated;      /**< True after startup gyro calibration */
@@ -40,7 +52,9 @@ typedef struct {
     bool  healthy;         /**< True when sensor initialized and reading cleanly */
     bool  calibrated;      /**< True after startup/manual gyro calibration */
     uint32_t err_count;    /**< Cumulative I2C read error count */
-    int   yaw_align_deg;   /**< Horizontal mounting rotation (0, 90, 180, 270) */
+    int   yaw_align_deg;   /**< Horizontal mounting rotation (0, 90, 180, -180, 270) */
+    int   mount_mode;      /**< Mounting mode (mpu6050_mount_mode_t: 0..3) */
+    float az_g;            /**< Latest transformed vertical Z acceleration (g) */
     float bias_gx;         /**< Calibrated X gyro bias (deg/s) */
     float bias_gy;         /**< Calibrated Y gyro bias (deg/s) */
     float bias_gz;         /**< Calibrated Z gyro bias (deg/s) */
@@ -55,7 +69,7 @@ typedef struct {
 esp_err_t mpu6050_init(void);
 
 /**
- * @brief Set sensor-to-drone horizontal yaw mounting offset (0, 90, 180, or 270 deg CCW).
+ * @brief Set sensor-to-drone horizontal yaw mounting offset (0, 90, 180, -180, or 270 deg CCW).
  */
 void mpu6050_set_yaw_deg(int yaw_deg);
 
@@ -63,6 +77,16 @@ void mpu6050_set_yaw_deg(int yaw_deg);
  * @brief Get current sensor-to-drone horizontal yaw mounting offset in degrees.
  */
 int mpu6050_get_yaw_deg(void);
+
+/**
+ * @brief Set sensor mounting mode (Normal, Upside-Down 180, Invert Pitch, Invert Roll).
+ */
+void mpu6050_set_mount(int mount_mode);
+
+/**
+ * @brief Get current sensor mounting mode.
+ */
+int mpu6050_get_mount(void);
 
 /**
  * @brief Calibrate stationary gyro biases (blocks ~0.9s).

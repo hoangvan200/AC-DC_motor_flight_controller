@@ -93,6 +93,7 @@ esp_err_t motor_driver_init(void)
 
 void motor_driver_set_all(const float speeds_pct[MOTOR_COUNT])
 {
+    if (!s_initialized || !speeds_pct) return;
     for (int i = 0; i < MOTOR_COUNT; i++) {
         uint32_t duty = speed_to_inverted_duty(speeds_pct[i]);
         ledc_set_duty_and_update(LEDC_MODE, s_ledc_channels[i], duty, 0);
@@ -101,6 +102,7 @@ void motor_driver_set_all(const float speeds_pct[MOTOR_COUNT])
 
 void motor_driver_stop_all(void)
 {
+    if (!s_initialized) return;
     for (int i = 0; i < MOTOR_COUNT; i++) {
         ledc_set_duty_and_update(LEDC_MODE, s_ledc_channels[i], LEDC_FULL_OFF_DUTY, 0);
     }

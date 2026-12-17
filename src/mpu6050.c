@@ -8,12 +8,12 @@
  */
 
 #include "mpu6050.h"
+#include "i2c_bus.h"
 #include <math.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "driver/i2c_master.h"
-#include "driver/gpio.h"
 #include "esp_log.h"
 
 static const char *TAG = "MPU6050";
@@ -32,7 +32,6 @@ static const char *TAG = "MPU6050";
 #define I2C_TIMEOUT_MS      20
 #define CAL_MAX_GYRO_SPREAD 15.0f     /* Reject calibration if gyro spread > 15 deg/s */
 
-static i2c_master_bus_handle_t s_bus_handle = NULL;
 static i2c_master_dev_handle_t s_dev_handle = NULL;
 
 static float s_gx_bias = 0.0f;
@@ -43,12 +42,15 @@ static float s_pitch_deg = 0.0f;
 static bool  s_healthy = false;
 static bool  s_calibrated = false;
 static int   s_yaw_offset_deg = MPU6050_DEFAULT_YAW_DEG;
+static int   s_mount_mode = MPU6050_MOUNT_NORMAL;
+static float s_last_az_g = 0.0f;
 static uint8_t  s_found_addr = 0;
 static uint8_t  s_who_am_i = 0;
 static uint32_t s_err_count = 0;
 
 static int normalize_yaw_deg(int yaw_deg)
 {
+    if (yaw_deg == -180) return -180;
     int m = ((yaw_deg % 360) + 360) % 360;
     if (m < 45 || m >= 315) return 0;
     if (m < 135) return 90;
@@ -56,15 +58,54 @@ static int normalize_yaw_deg(int yaw_deg)
     return 270;
 }
 
-static void rotate_sensor_to_drone(float sx, float sy, float *dx, float *dy)
+static int sanitize_mount_mode(int mode)
+{
+    if (mode >= MPU6050_MOUNT_NORMAL && mode <= MPU6050_MOUNT_INV_ROLL) {
+        return mode;
+    }
+    return MPU6050_MOUNT_NORMAL;
+}
+
+static void rotate_xy_by_yaw(float sx, float sy, float *dx, float *dy)
 {
     switch (s_yaw_offset_deg) {
-        case 90:  *dx = -sy; *dy =  sx; break;
-        case 180: *dx = -sx; *dy = -sy; break;
-        case 270: *dx =  sy; *dy = -sx; break;
+        case 90:   *dx = -sy; *dy =  sx; break;
+        case 180:
+        case -180: *dx = -sx; *dy = -sy; break;
+        case 270:  *dx =  sy; *dy = -sx; break;
         case 0:
-        default:  *dx =  sx; *dy =  sy; break;
+        default:   *dx =  sx; *dy =  sy; break;
     }
+}
+
+static void transform_accel_to_drone(float sx, float sy, float sz, float *dx, float *dy, float *dz)
+{
+    if (s_mount_mode == MPU6050_MOUNT_FLIP_180) {
+        sx = -sx;
+        sz = -sz;
+    }
+    rotate_xy_by_yaw(sx, sy, dx, dy);
+    if (s_mount_mode == MPU6050_MOUNT_INV_PITCH) {
+        *dy = -(*dy);
+    } else if (s_mount_mode == MPU6050_MOUNT_INV_ROLL) {
+        *dx = -(*dx);
+    }
+    *dz = sz;
+}
+
+static void transform_gyro_to_drone(float sgx, float sgy, float sgz, float *gx, float *gy, float *gz)
+{
+    if (s_mount_mode == MPU6050_MOUNT_FLIP_180) {
+        sgx = -sgx;
+        sgz = -sgz;
+    }
+    rotate_xy_by_yaw(sgx, sgy, gx, gy);
+    if (s_mount_mode == MPU6050_MOUNT_INV_PITCH) {
+        *gx = -(*gx);
+    } else if (s_mount_mode == MPU6050_MOUNT_INV_ROLL) {
+        *gy = -(*gy);
+    }
+    *gz = sgz;
 }
 
 static esp_err_t mpu_write_reg(uint8_t reg, uint8_t val)
@@ -91,9 +132,10 @@ static void seed_attitude_from_accel(void)
 
     float sx = (float)ax_r / ACCEL_LSB_PER_G;
     float sy = (float)ay_r / ACCEL_LSB_PER_G;
-    float az = (float)az_r / ACCEL_LSB_PER_G;
-    float ax = 0.0f, ay = 0.0f;
-    rotate_sensor_to_drone(sx, sy, &ax, &ay);
+    float sz = (float)az_r / ACCEL_LSB_PER_G;
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+    transform_accel_to_drone(sx, sy, sz, &ax, &ay, &az);
+    s_last_az_g = az;
     float mag_sq = ax * ax + ay * ay + az * az;
 
     if (mag_sq > 0.49f && mag_sq < 1.69f) {
@@ -117,39 +159,39 @@ int mpu6050_get_yaw_deg(void)
     return s_yaw_offset_deg;
 }
 
+void mpu6050_set_mount(int mount_mode)
+{
+    int clean = sanitize_mount_mode(mount_mode);
+    if (clean != s_mount_mode) {
+        s_mount_mode = clean;
+        seed_attitude_from_accel();
+        ESP_LOGI(TAG, "IMU mount mode set to %d", s_mount_mode);
+    }
+}
+
+int mpu6050_get_mount(void)
+{
+    return s_mount_mode;
+}
+
 esp_err_t mpu6050_reset_bus(void)
 {
-    if (s_bus_handle == NULL) {
-        return ESP_ERR_INVALID_STATE;
-    }
-    return i2c_master_bus_reset(s_bus_handle);
+    return i2c_bus_reset();
 }
 
 esp_err_t mpu6050_init(void)
 {
-    esp_err_t err = ESP_OK;
-
-    if (s_bus_handle == NULL) {
-        i2c_master_bus_config_t bus_cfg = {
-            .i2c_port = I2C_NUM_0,
-            .sda_io_num = MPU6050_I2C_SDA_GPIO,
-            .scl_io_num = MPU6050_I2C_SCL_GPIO,
-            .clk_source = I2C_CLK_SRC_DEFAULT,
-            .glitch_ignore_cnt = 7,
-            .flags.enable_internal_pullup = true,
-        };
-        err = i2c_new_master_bus(&bus_cfg, &s_bus_handle);
-        if (err != ESP_OK) {
-            ESP_LOGE(TAG, "i2c_new_master_bus failed: %s", esp_err_to_name(err));
-            s_healthy = false;
-            return err;
-        }
+    esp_err_t err = i2c_bus_init();
+    if (err != ESP_OK) {
+        s_healthy = false;
+        return err;
     }
+    i2c_master_bus_handle_t bus = i2c_bus_get_handle();
 
     uint16_t found_addr = 0;
-    if (i2c_master_probe(s_bus_handle, MPU6050_ADDR_PRIMARY, I2C_TIMEOUT_MS) == ESP_OK) {
+    if (i2c_bus_probe(MPU6050_ADDR_PRIMARY, I2C_TIMEOUT_MS) == ESP_OK) {
         found_addr = MPU6050_ADDR_PRIMARY;
-    } else if (i2c_master_probe(s_bus_handle, MPU6050_ADDR_ALT, I2C_TIMEOUT_MS) == ESP_OK) {
+    } else if (i2c_bus_probe(MPU6050_ADDR_ALT, I2C_TIMEOUT_MS) == ESP_OK) {
         found_addr = MPU6050_ADDR_ALT;
     } else {
         ESP_LOGD(TAG, "MPU-6050 not detected on SDA=%d SCL=%d", MPU6050_I2C_SDA_GPIO, MPU6050_I2C_SCL_GPIO);
@@ -170,7 +212,7 @@ esp_err_t mpu6050_init(void)
         .device_address = found_addr,
         .scl_speed_hz = MPU6050_I2C_FREQ_HZ,
     };
-    err = i2c_master_bus_add_device(s_bus_handle, &dev_cfg, &s_dev_handle);
+    err = i2c_master_bus_add_device(bus, &dev_cfg, &s_dev_handle);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "i2c_master_bus_add_device failed: %s", esp_err_to_name(err));
         s_healthy = false;
@@ -250,9 +292,9 @@ esp_err_t mpu6050_calibrate(void)
 
             float sx = (float)ax_r / ACCEL_LSB_PER_G;
             float sy = (float)ay_r / ACCEL_LSB_PER_G;
-            float az = (float)az_r / ACCEL_LSB_PER_G;
-            float ax = 0.0f, ay = 0.0f;
-            rotate_sensor_to_drone(sx, sy, &ax, &ay);
+            float sz = (float)az_r / ACCEL_LSB_PER_G;
+            float ax = 0.0f, ay = 0.0f, az = 0.0f;
+            transform_accel_to_drone(sx, sy, sz, &ax, &ay, &az);
 
             float gx = (float)gx_r / GYRO_LSB_PER_DPS;
             float gy = (float)gy_r / GYRO_LSB_PER_DPS;
@@ -333,15 +375,17 @@ esp_err_t mpu6050_update(float dt_sec, mpu6050_state_t *out_state)
 
     float sx = (float)ax_r / ACCEL_LSB_PER_G;
     float sy = (float)ay_r / ACCEL_LSB_PER_G;
-    float az = (float)az_r / ACCEL_LSB_PER_G;
+    float sz = (float)az_r / ACCEL_LSB_PER_G;
 
     float sgx = ((float)gx_r / GYRO_LSB_PER_DPS) - s_gx_bias;
     float sgy = ((float)gy_r / GYRO_LSB_PER_DPS) - s_gy_bias;
-    float gz  = ((float)gz_r / GYRO_LSB_PER_DPS) - s_gz_bias;
+    float sgz = ((float)gz_r / GYRO_LSB_PER_DPS) - s_gz_bias;
 
-    float ax = 0.0f, ay = 0.0f, gx = 0.0f, gy = 0.0f;
-    rotate_sensor_to_drone(sx, sy, &ax, &ay);
-    rotate_sensor_to_drone(sgx, sgy, &gx, &gy);
+    float ax = 0.0f, ay = 0.0f, az = 0.0f;
+    float gx = 0.0f, gy = 0.0f, gz = 0.0f;
+    transform_accel_to_drone(sx, sy, sz, &ax, &ay, &az);
+    transform_gyro_to_drone(sgx, sgy, sgz, &gx, &gy, &gz);
+    s_last_az_g = az;
 
     if (!isfinite(dt_sec) || dt_sec <= 0.0f || dt_sec > 0.1f) {
         dt_sec = 0.005f;
@@ -369,6 +413,9 @@ esp_err_t mpu6050_update(float dt_sec, mpu6050_state_t *out_state)
         out_state->roll_rate_dps   = gy;
         out_state->pitch_rate_dps  = gx;
         out_state->yaw_rate_cw_dps = -gz;
+        out_state->ax_g            = ax;
+        out_state->ay_g            = ay;
+        out_state->az_g            = az;
         out_state->temp_c          = ((float)temp_r / 340.0f) + 36.53f;
         out_state->healthy         = true;
         out_state->calibrated      = s_calibrated;
@@ -385,9 +432,11 @@ void mpu6050_get_diag(mpu6050_diag_t *out_diag)
     out_diag->calibrated    = s_calibrated;
     out_diag->err_count     = s_err_count;
     out_diag->yaw_align_deg = s_yaw_offset_deg;
+    out_diag->mount_mode    = s_mount_mode;
+    out_diag->az_g          = s_last_az_g;
     out_diag->bias_gx       = s_gx_bias;
     out_diag->bias_gy       = s_gy_bias;
     out_diag->bias_gz       = s_gz_bias;
-    out_diag->sda_level     = gpio_get_level(MPU6050_I2C_SDA_GPIO);
-    out_diag->scl_level     = gpio_get_level(MPU6050_I2C_SCL_GPIO);
+    out_diag->sda_level     = i2c_bus_get_sda_level();
+    out_diag->scl_level     = i2c_bus_get_scl_level();
 }
