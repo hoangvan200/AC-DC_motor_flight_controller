@@ -1,6 +1,6 @@
-# ESP32-WROOM-32 DevKit V1 — Bộ Điều Khiển Drone Quad-8520
+# ESP32-C3 SuperMini Plus — Bộ Điều Khiển Drone Quad-8520
 
-Hệ thống điều khiển bay quadcopter mini sử dụng **DOIT ESP32 DEVKIT V1 (ESP32-WROOM-32)** chạy trên nền **PlatformIO + ESP-IDF 6.1.0**, tích hợp ổn định góc nghiêng **PID 200Hz**, điều khiển độ trễ thấp qua **WebSocket (`/ws`)** và truyền telemetry mỗi **50ms (20Hz)** trực tiếp lên trình duyệt điện thoại.
+Hệ thống điều khiển bay quadcopter mini sử dụng **ESP32-C3 SuperMini Plus** chạy trên nền **PlatformIO + ESP-IDF 6.1.0**, tích hợp ổn định góc nghiêng **PID 200Hz**, giữ độ cao bằng áp suất kế **GY-MP280 (50Hz)** + cất cánh tự động, đo điện áp pin **1Hz** trên `GPIO 0`, điều khiển độ trễ thấp qua **WebSocket (`/ws`)** và truyền telemetry mỗi **50ms (20Hz)** trực tiếp lên trình duyệt điện thoại.
 
 ---
 
@@ -8,16 +8,18 @@ Hệ thống điều khiển bay quadcopter mini sử dụng **DOIT ESP32 DEVKIT
 
 | Thành phần | Thông số / Chân kết nối | Ghi chú |
 | :--- | :--- | :--- |
-| **Vi điều khiển** | DOIT ESP32 DEVKIT V1 (`ESP32-WROOM-32`, 4MB Flash) | SoftAP `19.5 dBm`, tắt tiết kiệm pin Wi-Fi (`WIFI_PS_NONE`) |
-| **Cảm biến IMU** | MPU-6050 (GY-521), I2C `400kHz`, địa chỉ `0x68` | `SDA = GPIO 21`, `SCL = GPIO 22`, `AD0 = GND`; đặt phẳng: `+Y` hướng mũi, `+X` sang phải, `+Z` lên trên |
-| **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm (Props-In) | `M1` Trước-Trái (**CW**, `GPIO 18`) · `M2` Trước-Phải (**CCW**, `GPIO 17`) · `M3` Sau-Phải (**CW**, `GPIO 16`) · `M4` Sau-Trái (**CCW**, `GPIO 4`) |
+| **Vi điều khiển** | ESP32-C3 SuperMini Plus (`4MB Flash`, RISC-V 160MHz) | SoftAP **`ESP32-FC`** (`19.5 dBm`), tắt tiết kiệm pin Wi-Fi (`WIFI_PS_NONE`), nạp/log qua USB Serial/JTAG |
+| **Cảm biến IMU** | MPU-6050 (GY-521), I2C `400kHz`, địa chỉ `0x68` | `SDA = GPIO 7`, `SCL = GPIO 6`, `AD0 = GND`; đặt phẳng: `+Y` hướng mũi, `+X` sang phải, `+Z` lên trên |
+| **Áp suất kế (Baro)** | GY-MP280 (BMP280 / BME280), dùng chung I2C `400kHz` | `SDA = GPIO 7`, `SCL = GPIO 6`, địa chỉ `0x76` hoặc `0x77` |
+| **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm (Props-In) | `M1` Trước-Trái (**CW**, `GPIO 3`) · `M2` Trước-Phải (**CCW**, `GPIO 4`) · `M3` Sau-Phải (**CW**, `GPIO 5`) · `M4` Sau-Trái (**CCW**, `GPIO 10`) |
 | **Mạch công suất** | 4× P-MOSFET **AOD403** (`[G-D-S]`) + 4× trở kéo **10kΩ** + 4× diode **1N5819** | PWM `15kHz` đảo pha (LOW = mở, HIGH = khóa); vạch bạc Cathode `1N5819` nối vào `[D]` / Motor `(+)` |
-| **Nguồn & Pin** | Pin **R-Line 1S 3.7V 500mAh 95C** qua jack **XT30** + **MT3608** + 2× tụ **220µF/10V** | Bus `VBAT` cấp thẳng `[S]` MOSFET bằng dây `18–20 AWG`; `MT3608` tăng áp lên đúng **`5.00V`** cấp chân `VIN` ESP32 |
+| **Đo điện áp pin (VBAT)** | Cầu chia áp **`47kΩ / 47kΩ`** từ `LiPo (+)` đến `GND` → **`GPIO 0`** (`ADC1_CH0`) | Tỉ lệ chia `1:2` (`4.20V` pin đầy → `2.10V` tại `GPIO 0`); đọc `1Hz` trên task riêng, không ảnh hưởng xung PWM MOSFET |
+| **Nguồn & Pin** | Pin **R-Line 1S 3.7V 500mAh 95C** (`4.20V` đầy) qua jack **XT30** + **MT3608** + 2× tụ **220µF/10V** | Bus `VBAT` cấp thẳng `[S]` MOSFET bằng dây `18–20 AWG`; `MT3608` tăng áp lên đúng **`5.00V`** cấp chân `5V` ESP32-C3 |
 
 Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMATIC.md), [BREADBOARD_WIRING.md](BREADBOARD_WIRING.md) và file KiCad [pcb/project_d.kicad_sch](pcb/project_d.kicad_sch).
 
 ### Lưu ý an toàn bắt buộc trước khi cấp nguồn
-1. **Chỉnh `MT3608` về đúng `5.00V` trước khi nối vào ESP32 `VIN`** (biến trở mặc định từ nhà sản xuất có thể vượt quá 15V gây cháy mạch).
+1. **Chỉnh `MT3608` về đúng `5.00V` trước khi nối vào ESP32-C3 `5V`** (biến trở mặc định từ nhà sản xuất có thể vượt quá 15V gây cháy mạch).
 2. **Không dẫn dòng motor qua breadboard hay dây Dupont mảnh:** Bus nguồn `XT30 (+) -> C1 -> 4 chân [S]` và `4 dây Motor (-) -> C1 -> XT30 (-)` phải hàn bằng dây lớn (`18–20 AWG`), nếu không sụt áp sẽ làm chỉ 1 motor quay hoặc tắt ngang khi kéo ga.
 3. **Đúng cực tính `1N5819` và `XT30`:** Vạch bạc/xám của `1N5819` nối vào chân giữa `[D]` / `(+)` motor; cạnh phẳng trên jack `XT30` là `(+)`, cạnh vát chữ D là `(-)`.
 4. **Tháo toàn bộ cánh quạt 75mm** trong mọi bước kiểm tra motor, hiệu chỉnh IMU hoặc test trên bàn.
@@ -28,29 +30,34 @@ Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMA
 
 ### Bước 1: Kết nối Wi-Fi & mở giao diện điều khiển
 1. Cấp nguồn pin LiPo vào jack `XT30` (để drone đứng yên phẳng ~1 giây để MPU-6050 tự hiệu chỉnh gyro khi khởi động).
-2. Trên điện thoại, kết nối vào mạng Wi-Fi **`ESP32-Quad-Control`** (Wi-Fi mở, không mật khẩu). *(Nếu điện thoại hiện thông báo "Không có Internet", chọn giữ kết nối Wi-Fi này).*
+2. Trên điện thoại, kết nối vào mạng Wi-Fi **`ESP32-FC`** (Wi-Fi mở, không mật khẩu). *(Nếu điện thoại hiện thông báo "Không có Internet", chọn giữ kết nối Wi-Fi này).*
 3. Mở trình duyệt (Chrome / Safari) và truy cập: **`http://192.168.4.1`**
-4. **Xoay ngang điện thoại (Landscape)** để sử dụng giao diện điều khiển 3 cột tối ưu.
+4. **Xoay ngang điện thoại (Landscape)** và có thể bấm nút **`FULL: OFF`** ở góc trên phải để bật chế độ toàn màn hình (**`FULL: ON`**).
 
 ### Bước 2: Làm quen bố cục giao diện 3 cột
 - **Cột Trái — Joystick Điều Hướng (`DIRECTION ROLL / PITCH`):**
   - Vuốt cảm ứng đa điểm để nghiêng drone trái/phải (`Roll ±20°`) và tiến/lùi (`Pitch ±20°`).
   - Thả tay tự động trả về tâm `(0°, 0°)`, có đường cong `Expo` làm mịn vùng gần tâm.
-- **Cột Giữa — Thông Số Bay & Cảnh Báo (cập nhật mỗi `50ms`):**
-  - **Các huy hiệu trạng thái:** `DISARMED / ARMED / AUTO-LAND`, `IMU: OK / UNCAL / ERR`, `LOCK: YOU / FREE / VIEW ONLY`, `CAP: 70%`.
-  - **Thanh chất lượng sóng:** hiển thị cường độ sóng **`RSSI (dBm)`**, độ trễ **`RTT (ms)`** và nhiệt độ **`TEMP (°C)`**.
-  - **Thông số góc & công suất:** góc `ROLL`, `PITCH`, tốc độ xoay `YAW/s`, ga hiện tại `THR OUT`, đường chân trời cân bằng và 4 thanh công suất `M1 FL`, `M2 FR`, `M4 RL`, `M3 RR`.
+- **Cột Giữa — Thông Số Bay, Kiểm Tra Phần Cứng & Cảnh Báo (cập nhật mỗi `50ms`):**
+  - **Các huy hiệu trạng thái:** `DISARMED / ARMED / AUTO-LAND / DEV MODE`, `IMU: OK / UNCAL / ERR`, `MP280: OK / ERR`, `MODE: MANUAL / HOLD / TAKEOFF / LAND`, `LOCK: YOU / FREE / VIEW ONLY`, `CAP: 70%`.
+  - **Thanh chất lượng sóng:** hiển thị cường độ sóng **`RSSI (dBm)`**, độ trễ **`RTT (ms)`** và nhiệt độ IMU **`TEMP (°C)`**.
+  - **2 Tab chuyển đổi (`FLIGHT HUD` / `CONNECT CHECKER`):**
+    - **`FLIGHT HUD`** *(hỗ trợ cuộn dọc khi nội dung vượt khung nhìn)*: hiển thị góc `ROLL`, `PITCH`, tốc độ xoay `YAW/s`, ga hiện tại `THR OUT`, điện áp pin realtime **`VBAT (V)`**, thẻ **`GY-MP280 BAROMETER & ALT HOLD`** (`ALT`, `PRESSURE`, `MP280 TEMP`, `VERT SPD`, nút `ZERO ALT`), đường chân trời cân bằng và 4 thanh công suất `M1 FL`, `M2 FR`, `M4 RL`, `M3 RR`.
+    - **`CONNECT CHECKER`**: kiểm tra chi tiết I2C MPU-6050 (`WHO_AM_I`, `Mount / AZ`, gyro bias, số lỗi), GY-MP280, trạng thái GPIO thực tế, nút `PROBE I2C`, `ZERO ALT`, `PULSE 12%` từng motor, thông tin Wi-Fi/NVS/Heap.
 - **Cột Phải — Ga & Nút Chức Năng:**
   - **`BASE` (cột xanh dương, Sticky):** Thanh ga nền `0–100%`, **giữ nguyên mức** khi bạn thả tay (tự về `0%` khi Disarm / E-STOP / Failsafe).
   - **`BOOST` (cột xanh lá, Auto-Return):** Thanh ga cất cánh / tăng tốc `+0%` đến `+100%`. Tổng ga ra 4 motor là $\min(100\%, \text{BASE} + \text{BOOST})$. Kéo lên để cả 4 motor cùng tăng tốc/cất cánh đều; khi thả tay tự bật về `+0%` để drone giữ lại ở mức ga nền `BASE`.
   - **`YAW RATE`:** Thanh trượt ngang xoay mũi trái/phải (`±90°/s`), tự về `0` khi thả tay.
+  - **Thanh công cụ góc trên:**
+    - **`FULL: OFF / ON`:** Bật/tắt chế độ hiển thị toàn màn hình (Fullscreen API).
+    - **`BEEP: ON / OFF`:** Bật/tắt âm thanh cảnh báo sóng yếu trên điện thoại.
+    - **`SETTINGS`:** Mở bảng cấu hình PID, Trim, Expo, hướng cảm biến (`IMU Yaw°`, `IMU Mount`), Alt-Hold và Motor Test.
   - **Các nút lệnh:**
     - **`ARM` / `DISARM`:** Mở khóa hoặc khóa động cơ khi bay.
     - **`DEV: OFF / ON`:** Chế độ kiểm tra hướng nghiêng tự động (chỉ bật khi đang `DISARMED` và IMU đã hiệu chỉnh). Khi bật **`DEV: ON`**, drone nằm phẳng thì 4 motor đứng yên (`0%`); nghiêng khung về hướng động cơ nào (`> 3.5°`) thì động cơ phía đó tự bật và tăng ga tỉ lệ theo góc nghiêng (giới hạn an toàn tối đa `40%`, nghiêng quá `65°` hoặc mất kết nối `800ms` tự ngắt).
+    - **`POS HOLD` / `TAKEOFF 50cm` / `AUTO LAND`:** Bật/tắt giữ độ cao bằng GY-MP280, tự động cất cánh lên độ cao mục tiêu (mặc định `50cm`) hoặc tự động hạ cánh (yêu cầu cảm biến GY-MP280 hoạt động).
     - **`CALIB IMU`:** Hiệu chỉnh lại điểm 0 của gyro (chỉ dùng khi đang `DISARMED`, không bật `DEV`, và đặt drone trên mặt phẳng đứng yên).
-    - **`BEEP: ON/OFF`:** Bật/tắt âm thanh cảnh báo sóng yếu trên điện thoại (ở góc trên cột phải).
-    - **`ZERO`:** Đưa ngay `BASE`, `BOOST`, Joystick, `YAW` và các thanh test motor về `0`.
-    - **`SETTINGS`:** Mở bảng cấu hình PID, Trim, Expo, hướng cảm biến `IMU Yaw°` và Motor Test.
+    - **`ZERO` / `ZERO ALT`:** `ZERO` đưa ngay `BASE`, `BOOST`, Joystick, `YAW` và các thanh test motor về `0`; `ZERO ALT` đặt lại mốc độ cao `0.00m` cho áp suất kế.
     - **`EMERGENCY STOP`:** Nút đỏ khẩn cấp — cắt toàn bộ 4 motor ngay lập tức (hoạt động từ mọi thiết bị đang kết nối).
 
 ### Bước 3: Quy trình bay thử an toàn
@@ -63,7 +70,7 @@ Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMA
 
 ## 3. Giải Thích Các Thông Số Trong `SETTINGS`
 
-Tất cả thông số nhóm 1 & 2 chỉ lưu được khi drone đang **`DISARMED`**. Sau khi chỉnh xong, bấm **`SAVE TO ESP32 NVS`** để lưu vĩnh viễn vào bộ nhớ flash (không bị mất khi rút pin).
+Tất cả thông số nhóm 1, 2 & 3 chỉ lưu được khi drone đang **`DISARMED`** và tắt **`DEV MODE`**. Sau khi chỉnh xong, bấm **`SAVE TO NVS`** để lưu vĩnh viễn vào bộ nhớ flash (không bị mất khi rút pin).
 
 ### Nhóm 1: PID & Giới Hạn An Toàn
 
@@ -75,7 +82,7 @@ Tất cả thông số nhóm 1 & 2 chỉ lưu được khi drone đang **`DISARM
 | **`Kp Yaw`** | **`0.25`** | `0.0 – 3.0` | Độ giữ hướng xoay Yaw, chống drone tự xoay vòng quanh trục đứng. |
 | **`Max Thr %`** | **`70`** | `20 – 100` | Trần ga tập thể tối đa (%) — giới hạn công suất đỉnh để dễ kiểm soát khi mới bay thử. |
 
-### Nhóm 2: Trim & Độ Mượt Tay Cầm (`Expo`)
+### Nhóm 2: Trim, Độ Mượt Tay Cầm (`Expo`) & Hướng Cảm Biến
 
 | Thông số | Mặc định | Giới hạn | Tác dụng & Hướng dẫn chỉnh |
 | :--- | :---: | :---: | :--- |
@@ -83,9 +90,20 @@ Tất cả thông số nhóm 1 & 2 chỉ lưu được khi drone đang **`DISARM
 | **`Pitch Trim°`** | **`0.0`** | `-10.0°` .. `+10.0°` | Bù trôi **tiến / lùi**. |
 | **`Yaw Trim`** | **`0.0`** | `-30.0` .. `+30.0` (`°/s`) | Bù lực xoắn làm mũi drone tự xoay nhẹ khi thả thanh Yaw. |
 | **`Expo (0-0.7)`** | **`0.30`** | `0.0 – 0.7` | Làm mịn phản hồi quanh tâm Joystick & Yaw (`0.0` = tuyến tính; `0.30` = êm ở vùng tâm, nhạy dần ra biên). |
-| **`IMU Yaw°`** | **`180°`** | `0° / 90° / 180° / 270°` | Góc xoay ngang của mạch MPU-6050 so với mũi drone (`180°` khớp đúng chiều nghiêng thực tế trên khung). |
+| **`IMU Yaw°`** | **`180°`** | `180° / -180° / 90° / 0° / 270°` | Góc xoay ngang của mạch MPU-6050 so với mũi drone. |
+| **`IMU Mount`** | **`Normal`** | `Normal / Invert Pitch / Invert Roll / Upside-Down` | Tùy chỉnh chiều gắn hoặc đảo riêng trục Pitch/Roll cho MPU-6050 khi lắp đặt trên khung. |
 
-### Nhóm 3: Kiểm Tra Từng Động Cơ (`Individual Motor Test`)
+### Nhóm 3: Giữ Độ Cao (`GY-MP280 Alt-Hold`) & Tự Động Cất Cánh
+
+| Thông số | Mặc định | Giới hạn | Tác dụng & Hướng dẫn chỉnh |
+| :--- | :---: | :---: | :--- |
+| **`Alt Kp (%/m)`** | **`18.0`** | `0.0 – 80.0` | Độ phản hồi ga theo sai lệch độ cao so với mốc giữ. |
+| **`Alt Ki (%/ms)`** | **`6.0`** | `0.0 – 40.0` | Bù tích lũy theo thời gian khi pin sụt áp để giữ ổn định độ cao. |
+| **`Alt Kd (%/m/s)`** | **`12.0`** | `0.0 – 50.0` | Giảm chấn theo vận tốc lên/xuống `vz`, hạn chế nhấp nhô độ cao. |
+| **`Hover Thr %`** | **`45`** | `20 – 80` | Mức ga ước lượng để drone đứng lơ lửng khi chuyển sang `POS HOLD` / `TAKEOFF`. |
+| **`Takeoff (cm)`** | **`50`** | `20 – 300` | Độ cao mục tiêu khi bấm `TAKEOFF 50cm` (mặc định `50 cm`). |
+
+### Nhóm 4: Kiểm Tra Từng Động Cơ (`Individual Motor Test`)
 - Gồm 4 thanh trượt **`M1 FL`**, **`M2 FR`**, **`M4 RL`**, **`M3 RR`** (`0 – 40%`), chỉ hoạt động khi **`DISARMED`** và không đang `CALIB IMU`.
 - Dùng để kiểm tra từng motor, chiều quay CW/CCW và độ rung trước khi bay. Đóng cửa sổ `SETTINGS` (`CLOSE`), bấm `ZERO` hoặc bấm `ARM` sẽ tự động đưa cả 4 thanh test về `0%`.
 
@@ -106,10 +124,10 @@ Tất cả thông số nhóm 1 & 2 chỉ lưu được khi drone đang **`DISARM
 ## 5. Biên Dịch & Nạp Firmware (PlatformIO)
 
 ```bash
-# Biên dịch firmware
+# Biên dịch firmware cho ESP32-C3 (esp32-c3-devkitm-1)
 pio run
 
-# Nạp firmware qua cổng Serial (thay COM11 bằng cổng thực tế)
+# Nạp firmware qua cổng USB Serial/JTAG (thay COM11 bằng cổng thực tế)
 pio run -t upload --upload-port COM11
 
 # Mở Serial Monitor 115200 baud để xem log khởi động & trạng thái ARM/Failsafe
