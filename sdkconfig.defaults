@@ -1,9 +1,14 @@
-# Default ESP-IDF configuration for ESP32-C3 SuperMini Plus (4MB Flash, USB Serial/JTAG)
+# Size-optimized ESP-IDF configuration for ESP32-C3 SuperMini Plus (4MB Flash, Open SoftAP)
 CONFIG_IDF_TARGET="esp32c3"
 
 # Match 4MB SPI flash on ESP32-C3 SuperMini Plus
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+
+# Optimize for minimum Flash size (-Os) instead of debug (-Og)
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_COMPILER_OPTIMIZATION_ASSERTIONS_DISABLE=y
+CONFIG_HAL_DEFAULT_ASSERTION_LEVEL=0
 
 # Use Newlib C library to avoid duplicate picolibc.specs flag in PlatformIO IDF 6.1 builds
 CONFIG_LIBC_NEWLIB=y
@@ -11,9 +16,49 @@ CONFIG_LIBC_NEWLIB=y
 # Console over internal USB Serial/JTAG Controller (Type-C port on ESP32-C3 SuperMini Plus)
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 
+# Strip INFO/DEBUG logs and error-name lookup tables to reclaim Flash (.rodata)
+CONFIG_LOG_DEFAULT_LEVEL_WARN=y
+CONFIG_LOG_MAXIMUM_LEVEL=2
+CONFIG_ESP_ERR_TO_NAME_LOOKUP=n
+
 # 1ms FreeRTOS tick rate required for 200Hz (5ms) flight control loop
 CONFIG_FREERTOS_HZ=1000
 
 # Enable WebSocket support in esp_http_server for low-latency drone control
 CONFIG_HTTPD_WS_SUPPORT=y
 CONFIG_LWIP_MAX_SOCKETS=10
+
+# Open SoftAP only: disable unused WPA3/OWE/Enterprise Wi-Fi security stacks
+# Keep ESP_WIFI_MBEDTLS_CRYPTO=y because ESP-IDF 6.1 wpa_supplicant requires sha1_vector
+CONFIG_ESP_WIFI_SOFTAP_SUPPORT=y
+CONFIG_ESP_WIFI_ENABLE_WPA3_SAE=n
+CONFIG_ESP_WIFI_ENABLE_SAE_H2E=n
+CONFIG_ESP_WIFI_ENABLE_SAE_PK=n
+CONFIG_ESP_WIFI_SOFTAP_SAE_SUPPORT=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_STA=n
+CONFIG_ESP_WIFI_ENABLE_WPA3_OWE_SOFTAP=n
+CONFIG_ESP_WIFI_WPA3_COMPATIBLE_SUPPORT=n
+CONFIG_ESP_WIFI_GMAC_SUPPORT=n
+CONFIG_ESP_WIFI_ENTERPRISE_SUPPORT=n
+CONFIG_ESP_WIFI_MBEDTLS_CRYPTO=y
+CONFIG_ESP_WIFI_MBEDTLS_TLS_CLIENT=n
+
+# Disable unused mbedTLS cert bundle, self-tests, verbose error strings, and heavy unused ciphers/hashes
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=n
+CONFIG_MBEDTLS_SELF_TEST=n
+CONFIG_MBEDTLS_ERROR_STRINGS=n
+CONFIG_MBEDTLS_GCM_C=n
+CONFIG_MBEDTLS_CCM_C=n
+CONFIG_MBEDTLS_SHA384_C=n
+CONFIG_MBEDTLS_SHA512_C=n
+CONFIG_MBEDTLS_HARDWARE_MPI=n
+
+# IPv4-only SoftAP: disable unused IPv6, ND6, mDNS DNS hook, and lwIP assertions
+# Keep LWIP_NETIF_LOOPBACK=y: required by esp_http_server internal control socket (ctrl_sock.c)
+CONFIG_LWIP_IPV6=n
+CONFIG_LWIP_ND6=n
+CONFIG_LWIP_IP6_FRAG=n
+CONFIG_LWIP_ESP_MLDV6_REPORT=n
+CONFIG_LWIP_DNS_SUPPORT_MDNS_QUERIES=n
+CONFIG_LWIP_NETIF_LOOPBACK=y
+CONFIG_LWIP_ESP_LWIP_ASSERT=n

@@ -11,7 +11,7 @@ Hệ thống điều khiển bay quadcopter mini sử dụng **ESP32-C3 SuperMin
 | **Vi điều khiển** | ESP32-C3 SuperMini Plus (`4MB Flash`, RISC-V 160MHz) | SoftAP **`ESP32-FC`** (`19.5 dBm`), tắt tiết kiệm pin Wi-Fi (`WIFI_PS_NONE`), nạp/log qua USB Serial/JTAG |
 | **Cảm biến IMU** | MPU-6050 (GY-521), I2C `400kHz`, địa chỉ `0x68` | `SDA = GPIO 7`, `SCL = GPIO 6`, `AD0 = GND`; đặt phẳng: `+Y` hướng mũi, `+X` sang phải, `+Z` lên trên |
 | **Áp suất kế (Baro)** | GY-MP280 (BMP280 / BME280), dùng chung I2C `400kHz` | `SDA = GPIO 7`, `SCL = GPIO 6`, địa chỉ `0x76` hoặc `0x77` |
-| **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm (Props-In) | `M1` Trước-Trái (**CW**, `GPIO 3`) · `M2` Trước-Phải (**CCW**, `GPIO 4`) · `M3` Sau-Phải (**CW**, `GPIO 5`) · `M4` Sau-Trái (**CCW**, `GPIO 10`) |
+| **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm (Props-In) | Mặc định: `M1` Trước-Trái (**CW**, `GPIO 3`) · `M2` Trước-Phải (**CCW**, `GPIO 4`) · `M3` Sau-Phải (**CW**, `GPIO 5`) · `M4` Sau-Trái (**CCW**, `GPIO 10`). Có thể đổi chân GPIO và hệ số bù tốc độ trong **`SETTINGS`** |
 | **Mạch công suất** | 4× P-MOSFET **AOD403** (`[G-D-S]`) + 4× trở kéo **10kΩ** + 4× diode **1N5819** | PWM `15kHz` đảo pha (LOW = mở, HIGH = khóa); vạch bạc Cathode `1N5819` nối vào `[D]` / Motor `(+)` |
 | **Đo điện áp pin (VBAT)** | Cầu chia áp **`47kΩ / 47kΩ`** từ `LiPo (+)` đến `GND` → **`GPIO 0`** (`ADC1_CH0`) | Tỉ lệ chia `1:2` (`4.20V` pin đầy → `2.10V` tại `GPIO 0`); đọc `1Hz` trên task riêng, không ảnh hưởng xung PWM MOSFET |
 | **Nguồn & Pin** | Pin **R-Line 1S 3.7V 500mAh 95C** (`4.20V` đầy) qua jack **XT30** + **MT3608** + 2× tụ **220µF/10V** | Bus `VBAT` cấp thẳng `[S]` MOSFET bằng dây `18–20 AWG`; `MT3608` tăng áp lên đúng **`5.00V`** cấp chân `5V` ESP32-C3 |
@@ -70,7 +70,7 @@ Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMA
 
 ## 3. Giải Thích Các Thông Số Trong `SETTINGS`
 
-Tất cả thông số nhóm 1, 2 & 3 chỉ lưu được khi drone đang **`DISARMED`** và tắt **`DEV MODE`**. Sau khi chỉnh xong, bấm **`SAVE TO NVS`** để lưu vĩnh viễn vào bộ nhớ flash (không bị mất khi rút pin).
+Tất cả thông số nhóm 1, 2, 3 & 4 chỉ lưu được khi drone đang **`DISARMED`** và tắt **`DEV MODE`**. Sau khi chỉnh xong, bấm **`SAVE TO NVS`** để lưu vĩnh viễn vào bộ nhớ flash (NVS **`cfg_v5`**, không bị mất khi rút pin; vẫn tương thích ngược với cấu hình `v4`).
 
 ### Nhóm 1: PID & Giới Hạn An Toàn
 
@@ -103,8 +103,13 @@ Tất cả thông số nhóm 1, 2 & 3 chỉ lưu được khi drone đang **`DIS
 | **`Hover Thr %`** | **`45`** | `20 – 80` | Mức ga ước lượng để drone đứng lơ lửng khi chuyển sang `POS HOLD` / `TAKEOFF`. |
 | **`Takeoff (cm)`** | **`50`** | `20 – 300` | Độ cao mục tiêu khi bấm `TAKEOFF 50cm` (mặc định `50 cm`). |
 
-### Nhóm 4: Kiểm Tra Từng Động Cơ (`Individual Motor Test`)
-- Gồm 4 thanh trượt **`M1 FL`**, **`M2 FR`**, **`M4 RL`**, **`M3 RR`** (`0 – 40%`), chỉ hoạt động khi **`DISARMED`** và không đang `CALIB IMU`.
+### Nhóm 4: Cấu Hình Chân GPIO & Hệ Số Tốc Độ Động Cơ (`GPIO SETUP` & `MOTOR MULTIPLIER`)
+- **Đổi chân PWM động cơ (`GPIO 1, 3, 4, 5, 10, 20, 21`):** Cho phép chọn lại chân GPIO cho `M1 FL`, `M2 FR`, `M3 RR`, `M4 RL` trực tiếp trên giao diện web (bắt buộc **4 chân khác nhau**). Firmware tự loại trừ các chân bận/nguy hiểm: Flash (`12–17`), USB Serial/JTAG (`18–19`), I2C (`6–7`), ADC đo pin (`0`) và strapping pins (`2, 8, 9`).
+- **Hệ số bù tốc độ từng động cơ (`M1–M4 Mult (x)`):** Phạm vi **`0.50 – 1.50`** (mặc định **`1.00`**), dùng để cân chỉnh chênh lệch lực đẩy giữa 4 motor coreless. Đầu ra sau khi nhân hệ số vẫn bị khóa theo trần an toàn của chế độ hiện tại (`100%` khi `ARMED`, `40%` khi `DEV MODE` / Motor Test).
+- Khi thay đổi GPIO thành công, firmware tự dừng toàn bộ motor, cấu hình lại kênh LEDC (`ledc_set_duty` + `ledc_update_duty`, bỏ `ledc_fade_func_install`), và cập nhật lại nhãn GPIO trên các thanh test motor.
+
+### Nhóm 5: Kiểm Tra Từng Động Cơ (`Individual Motor Test`)
+- Gồm 4 thanh trượt **`M1 FL`**, **`M2 FR`**, **`M4 RL`**, **`M3 RR`** (`0 – 40%`), hiển thị động chân GPIO đang cấu hình, chỉ hoạt động khi **`DISARMED`** và không đang `CALIB IMU`.
 - Dùng để kiểm tra từng motor, chiều quay CW/CCW và độ rung trước khi bay. Đóng cửa sổ `SETTINGS` (`CLOSE`), bấm `ZERO` hoặc bấm `ARM` sẽ tự động đưa cả 4 thanh test về `0%`.
 
 ---
@@ -121,7 +126,21 @@ Tất cả thông số nhóm 1, 2 & 3 chỉ lưu được khi drone đang **`DIS
 
 ---
 
-## 5. Biên Dịch & Nạp Firmware (PlatformIO)
+## 5. Biên Dịch, Tối Ưu Dung Lượng & Nạp Firmware (PlatformIO)
+
+### Cập nhật giao diện Web (Gzip)
+Giao diện nguồn nằm ở [src/web_ui.h](src/web_ui.h), được nén gzip sẵn vào [src/web_ui_gz.h](src/web_ui_gz.h) (`46,504 B → 13,208 B`, còn **`28.4%`**) và phục vụ trực tiếp với header `Content-Encoding: gzip`. Mỗi khi sửa `src/web_ui.h`, cần chạy lại script tạo `web_ui_gz.h` trước khi biên dịch:
+
+```bash
+python tools/gen_web_gz.py
+```
+
+### Tối ưu Flash & RAM trên ESP32-C3 (`4MB Flash`)
+- **`sdkconfig.defaults`:** Biên dịch theo dung lượng **`-Os`**, tắt assertion & `ESP_ERR_TO_NAME_LOOKUP`, nâng mức log mặc định lên `WARN`, lược bỏ các thành phần không dùng cho Open SoftAP (`WPA3/OWE/Enterprise`, các cipher/bundle/error strings nặng của mbedTLS, `IPv6/ND6/mDNS`). Vẫn giữ `ESP_WIFI_MBEDTLS_CRYPTO=y` và `LWIP_NETIF_LOOPBACK=y` theo yêu cầu của ESP-IDF 6.1.
+- **Tính độ cao áp suất kế ([src/bmp280.c](src/bmp280.c)):** Thay `powf()` bằng khai triển Taylor bậc 2 (sai số `<0.1 mm` ở `50 m`, `<3 cm` ở `500 m`) để tránh link hàm `powf()` vào firmware.
+- **Điều khiển PWM ([src/motor_driver.c](src/motor_driver.c)):** Chuyển từ `ledc_set_duty_and_update` sang `ledc_set_duty` + `ledc_update_duty`, bỏ `ledc_fade_func_install`.
+
+### Biên dịch & Nạp
 
 ```bash
 # Biên dịch firmware cho ESP32-C3 (esp32-c3-devkitm-1)

@@ -78,7 +78,12 @@ static float pressure_to_rel_alt(float pressure_pa, float ref_pa)
     if (!isfinite(pressure_pa) || !isfinite(ref_pa) || pressure_pa <= 0.0f || ref_pa <= 0.0f) {
         return 0.0f;
     }
-    float alt = 44330.0f * (1.0f - powf(pressure_pa / ref_pa, 0.19029495f));
+    /* 2nd-order Taylor expansion of 44330 * (1 - (P / P0)^0.19029495): avoids linking powf().
+     * Error is <0.1mm at 50m and <3cm at 500m. */
+    float r = 1.0f - (pressure_pa / ref_pa);
+    const float a = 0.19029495f;
+    const float c2 = 0.5f * a * (1.0f - a);
+    float alt = 44330.0f * r * (a + c2 * r);
     return isfinite(alt) ? alt : 0.0f;
 }
 

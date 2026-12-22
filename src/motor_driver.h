@@ -31,9 +31,24 @@ typedef struct {
 } motor_diag_t;
 
 /**
+ * @brief Check that all 4 GPIOs are allowed ESP32-C3 motor pins and mutually distinct.
+ */
+bool motor_driver_is_valid_gpio_set(const int gpios[MOTOR_COUNT]);
+
+/**
  * @brief Initialize all 4 motor PWM channels in OFF state (Gate HIGH).
  */
 esp_err_t motor_driver_init(void);
+
+/**
+ * @brief Initialize all 4 motor PWM channels with explicit GPIO mapping (OFF state).
+ */
+esp_err_t motor_driver_init_pins(const int gpios[MOTOR_COUNT]);
+
+/**
+ * @brief Safely reconfigure motor PWM GPIO mapping while stopped.
+ */
+esp_err_t motor_driver_set_gpios(const int gpios[MOTOR_COUNT]);
 
 /**
  * @brief Set individual motor duties (0.0% to 100.0%).

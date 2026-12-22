@@ -67,6 +67,11 @@ typedef struct {
 } flight_alt_cfg_t;
 
 typedef struct {
+    int   gpio[MOTOR_COUNT];       /**< Motor PWM GPIO mapping (default: 3, 4, 5, 10) */
+    float multiplier[MOTOR_COUNT]; /**< Per-motor output multiplier (0.50..1.50, default: 1.00) */
+} flight_motor_cfg_t;
+
+typedef struct {
     bool armed;
     bool dev_mode;
     bool imu_ok;
@@ -99,6 +104,7 @@ typedef struct {
     flight_pid_cfg_t pid;
     flight_trim_cfg_t trim;
     flight_alt_cfg_t alt_cfg;
+    flight_motor_cfg_t motor_cfg;
 } flight_telemetry_t;
 
 typedef struct {
@@ -187,6 +193,11 @@ bool flight_ctrl_set_alt_cfg(const flight_alt_cfg_t *cfg);
  * @brief Set individual motor test duty (disarmed, non-DEV, not calibrating only).
  */
 bool flight_ctrl_set_motor_test(int motor_idx, float speed_pct);
+
+/**
+ * @brief Save and apply motor GPIO mapping and output multipliers (disarmed & non-DEV only).
+ */
+bool flight_ctrl_set_motor_cfg(const flight_motor_cfg_t *cfg);
 
 /**
  * @brief Request IMU gyro calibration (only allowed while disarmed, non-DEV, not calibrating).

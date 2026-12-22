@@ -28,7 +28,7 @@
 #include "lwip/sockets.h"
 #include "flight_ctrl.h"
 #include "i2c_bus.h"
-#include "web_ui.h"
+#include "web_ui_gz.h"
 
 static const char *TAG = "QUAD_MAIN";
 
@@ -267,7 +267,8 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
         "{\"t\":\"hi\",\"id\":%d,"
         "\"pid\":{\"kp\":%.2f,\"ki\":%.2f,\"kd\":%.2f,\"ky\":%.2f,\"mx\":%.0f},"
         "\"trim\":{\"r\":%.1f,\"p\":%.1f,\"y\":%.1f,\"ex\":%.2f,\"iy\":%d,\"im\":%d},"
-        "\"alt\":{\"akp\":%.1f,\"aki\":%.1f,\"akd\":%.1f,\"hov\":%.0f,\"tk\":%.0f}}",
+        "\"alt\":{\"akp\":%.1f,\"aki\":%.1f,\"akd\":%.1f,\"hov\":%.0f,\"tk\":%.0f},"
+        "\"mot\":{\"g\":[%d,%d,%d,%d],\"k\":[%.2f,%.2f,%.2f,%.2f]}}",
         fd,
         sanitize_float(t.pid.kp_rp, 0.65f),
         sanitize_float(t.pid.ki_rp, 0.08f),
@@ -284,7 +285,12 @@ static void send_hello_frame(httpd_handle_t hd, int fd)
         sanitize_float(t.alt_cfg.ki_alt, 6.0f),
         sanitize_float(t.alt_cfg.kd_alt, 12.0f),
         sanitize_float(t.alt_cfg.hover_thr_pct, 45.0f),
-        sanitize_float(t.alt_cfg.takeoff_alt_m * 100.0f, 50.0f));
+        sanitize_float(t.alt_cfg.takeoff_alt_m * 100.0f, 50.0f),
+        t.motor_cfg.gpio[0], t.motor_cfg.gpio[1], t.motor_cfg.gpio[2], t.motor_cfg.gpio[3],
+        sanitize_float(t.motor_cfg.multiplier[0], 1.00f),
+        sanitize_float(t.motor_cfg.multiplier[1], 1.00f),
+        sanitize_float(t.motor_cfg.multiplier[2], 1.00f),
+        sanitize_float(t.motor_cfg.multiplier[3], 1.00f));
 
     if (len > 0 && len < (int)sizeof(msg)) {
         ws_send_text_nonblock(hd, fd, msg, (size_t)len);
@@ -775,6 +781,24 @@ static esp_err_t ws_handler(httpd_req_t *req)
         return ESP_OK;
     }
 
+    if (strcmp(type, "motcfg") == 0) {
+        if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
+
+        flight_motor_cfg_t mc = cur.motor_cfg;
+        json_get_int(buf, "g0", &mc.gpio[0]);
+        json_get_int(buf, "g1", &mc.gpio[1]);
+        json_get_int(buf, "g2", &mc.gpio[2]);
+        json_get_int(buf, "g3", &mc.gpio[3]);
+        json_get_float(buf, "k0", &mc.multiplier[0]);
+        json_get_float(buf, "k1", &mc.multiplier[1]);
+        json_get_float(buf, "k2", &mc.multiplier[2]);
+        json_get_float(buf, "k3", &mc.multiplier[3]);
+        if (flight_ctrl_set_motor_cfg(&mc)) {
+            send_hello_frame(req->handle, fd);
+        }
+        return ESP_OK;
+    }
+
     if (strcmp(type, "tm") == 0) {
         if (cur.armed || cur.dev_mode || !client_has_control_lock(fd)) return ESP_OK;
         int m_idx = -1;
@@ -806,9 +830,10 @@ static esp_err_t ws_handler(httpd_req_t *req)
 
 static esp_err_t root_get_handler(httpd_req_t *req)
 {
-    httpd_resp_set_type(req, "text/html");
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, HTML_INDEX, HTTPD_RESP_USE_STRLEN);
+    return httpd_resp_send(req, (const char *)HTML_INDEX_GZ, HTML_INDEX_GZ_LEN);
 }
 
 static esp_err_t stop_handler(httpd_req_t *req)
@@ -853,9 +878,10 @@ static httpd_handle_t start_webserver(void)
     }
 
     const httpd_uri_t uris[] = {
-        {.uri = "/",     .method = HTTP_GET, .handler = root_get_handler},
-        {.uri = "/stop", .method = HTTP_GET, .handler = stop_handler},
-        {.uri = "/ws",   .method = HTTP_GET, .handler = ws_handler, .is_websocket = true},
+        {.uri = "/",           .method = HTTP_GET, .handler = root_get_handler},
+        {.uri = "/index.html", .method = HTTP_GET, .handler = root_get_handler},
+        {.uri = "/stop",       .method = HTTP_GET, .handler = stop_handler},
+        {.uri = "/ws",         .method = HTTP_GET, .handler = ws_handler, .is_websocket = true},
     };
     for (size_t i = 0; i < sizeof(uris) / sizeof(uris[0]); i++) {
         httpd_register_uri_handler(server, &uris[i]);

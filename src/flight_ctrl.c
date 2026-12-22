@@ -48,10 +48,12 @@ static const char *TAG = "FLIGHT_CTRL";
 #define NVS_CFG_KEY_V2              "cfg_v2"
 #define NVS_CFG_KEY_V3              "cfg_v3"
 #define NVS_CFG_KEY_V4              "cfg_v4"
+#define NVS_CFG_KEY_V5              "cfg_v5"
 #define NVS_CFG_MAGIC               0x51554144UL
 #define NVS_CFG_VERSION_V2          2U
 #define NVS_CFG_VERSION_V3          3U
 #define NVS_CFG_VERSION_V4          4U
+#define NVS_CFG_VERSION_V5          5U
 
 typedef struct {
     float roll_deg;
@@ -86,6 +88,16 @@ typedef struct {
     flight_trim_cfg_t trim;
     flight_alt_cfg_t alt_cfg;
 } flight_nvs_blob_v4_t;
+
+typedef struct {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t reserved;
+    flight_pid_cfg_t pid;
+    flight_trim_cfg_t trim;
+    flight_alt_cfg_t alt_cfg;
+    flight_motor_cfg_t motor_cfg;
+} flight_nvs_blob_v5_t;
 
 static SemaphoreHandle_t s_lock = NULL;
 static volatile bool s_calib_requested = false;
@@ -158,6 +170,10 @@ static flight_telemetry_t s_state = {
         .kd_alt = 12.0f,
         .hover_thr_pct = 45.0f,
         .takeoff_alt_m = FLIGHT_TAKEOFF_ALT_M,
+    },
+    .motor_cfg = {
+        .gpio = {MOTOR_M1_FL_GPIO, MOTOR_M2_FR_GPIO, MOTOR_M3_RR_GPIO, MOTOR_M4_RL_GPIO},
+        .multiplier = {1.00f, 1.00f, 1.00f, 1.00f},
     },
 };
 
@@ -234,6 +250,26 @@ static void sanitize_alt_cfg(flight_alt_cfg_t *alt_cfg)
     alt_cfg->takeoff_alt_m = clampf(alt_cfg->takeoff_alt_m, 0.20f, 3.00f);
 }
 
+static void sanitize_motor_cfg(flight_motor_cfg_t *mot_cfg)
+{
+    const int defaults[MOTOR_COUNT] = {
+        MOTOR_M1_FL_GPIO,
+        MOTOR_M2_FR_GPIO,
+        MOTOR_M3_RR_GPIO,
+        MOTOR_M4_RL_GPIO,
+    };
+    if (!motor_driver_is_valid_gpio_set(mot_cfg->gpio)) {
+        memcpy(mot_cfg->gpio, defaults, sizeof(defaults));
+    }
+    for (int i = 0; i < MOTOR_COUNT; i++) {
+        if (!isfinite(mot_cfg->multiplier[i]) || mot_cfg->multiplier[i] <= 0.0f) {
+            mot_cfg->multiplier[i] = 1.00f;
+        } else {
+            mot_cfg->multiplier[i] = clampf(mot_cfg->multiplier[i], 0.50f, 1.50f);
+        }
+    }
+}
+
 static void load_cfg_from_nvs(void)
 {
     nvs_handle_t h;
@@ -243,6 +279,30 @@ static void load_cfg_from_nvs(void)
                  s_state.trim.imu_yaw_deg, s_state.trim.imu_mount);
         mpu6050_set_yaw_deg(s_state.trim.imu_yaw_deg);
         mpu6050_set_mount(s_state.trim.imu_mount);
+        return;
+    }
+
+    flight_nvs_blob_v5_t blob5 = {0};
+    size_t len5 = sizeof(blob5);
+    err = nvs_get_blob(h, NVS_CFG_KEY_V5, &blob5, &len5);
+    if (err == ESP_OK && len5 == sizeof(blob5) &&
+        blob5.magic == NVS_CFG_MAGIC && blob5.version == NVS_CFG_VERSION_V5) {
+        nvs_close(h);
+        sanitize_pid_cfg(&blob5.pid);
+        sanitize_trim_cfg(&blob5.trim);
+        sanitize_alt_cfg(&blob5.alt_cfg);
+        sanitize_motor_cfg(&blob5.motor_cfg);
+        s_state.pid = blob5.pid;
+        s_state.trim = blob5.trim;
+        s_state.alt_cfg = blob5.alt_cfg;
+        s_state.motor_cfg = blob5.motor_cfg;
+        s_state.target_alt_m = s_state.alt_cfg.takeoff_alt_m;
+        s_nvs_saved = true;
+        mpu6050_set_yaw_deg(s_state.trim.imu_yaw_deg);
+        mpu6050_set_mount(s_state.trim.imu_mount);
+        ESP_LOGI(TAG, "Loaded v5 config from NVS (gpio=[%d,%d,%d,%d])",
+                 s_state.motor_cfg.gpio[0], s_state.motor_cfg.gpio[1],
+                 s_state.motor_cfg.gpio[2], s_state.motor_cfg.gpio[3]);
         return;
     }
 
@@ -319,7 +379,8 @@ static void load_cfg_from_nvs(void)
 
 static void save_cfg_to_nvs(const flight_pid_cfg_t *pid,
                             const flight_trim_cfg_t *trim,
-                            const flight_alt_cfg_t *alt_cfg)
+                            const flight_alt_cfg_t *alt_cfg,
+                            const flight_motor_cfg_t *motor_cfg)
 {
     nvs_handle_t h;
     esp_err_t err = nvs_open(NVS_CFG_NAMESPACE, NVS_READWRITE, &h);
@@ -328,15 +389,16 @@ static void save_cfg_to_nvs(const flight_pid_cfg_t *pid,
         return;
     }
 
-    flight_nvs_blob_v4_t blob = {
+    flight_nvs_blob_v5_t blob = {
         .magic = NVS_CFG_MAGIC,
-        .version = NVS_CFG_VERSION_V4,
+        .version = NVS_CFG_VERSION_V5,
         .reserved = 0,
         .pid = *pid,
         .trim = *trim,
         .alt_cfg = *alt_cfg,
+        .motor_cfg = *motor_cfg,
     };
-    err = nvs_set_blob(h, NVS_CFG_KEY_V4, &blob, sizeof(blob));
+    err = nvs_set_blob(h, NVS_CFG_KEY_V5, &blob, sizeof(blob));
     if (err == ESP_OK) {
         err = nvs_commit(h);
     }
@@ -844,6 +906,10 @@ static void flight_task(void *arg)
             }
         }
 
+        float out_cap = s_state.armed ? 100.0f : (s_state.dev_mode ? DEV_MAX_DUTY_PCT : FLIGHT_TEST_MAX_PCT);
+        for (int i = 0; i < MOTOR_COUNT; i++) {
+            out[i] = clampf(out[i] * s_state.motor_cfg.multiplier[i], 0.0f, out_cap);
+        }
         memcpy(s_state.motor_out, out, sizeof(out));
         /* Update PWM inside s_lock so E-STOP cannot be overwritten by a stale motor_out */
         motor_driver_set_all(out);
@@ -912,7 +978,7 @@ esp_err_t flight_ctrl_init(void)
     }
 
     load_cfg_from_nvs();
-    ESP_ERROR_CHECK(motor_driver_init());
+    ESP_ERROR_CHECK(motor_driver_init_pins(s_state.motor_cfg.gpio));
     ESP_ERROR_CHECK(i2c_bus_init());
 
     esp_err_t imu_err = mpu6050_init();
@@ -1226,6 +1292,7 @@ bool flight_ctrl_set_pid(const flight_pid_cfg_t *cfg)
     flight_pid_cfg_t pid_copy = *cfg;
     flight_trim_cfg_t trim_copy;
     flight_alt_cfg_t alt_copy;
+    flight_motor_cfg_t mot_copy;
     sanitize_pid_cfg(&pid_copy);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -1236,9 +1303,10 @@ bool flight_ctrl_set_pid(const flight_pid_cfg_t *cfg)
     s_state.pid = pid_copy;
     trim_copy = s_state.trim;
     alt_copy = s_state.alt_cfg;
+    mot_copy = s_state.motor_cfg;
     xSemaphoreGive(s_lock);
 
-    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy);
+    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy, &mot_copy);
     return true;
 }
 
@@ -1248,6 +1316,7 @@ bool flight_ctrl_set_trim(const flight_trim_cfg_t *cfg)
     flight_trim_cfg_t trim_copy = *cfg;
     flight_pid_cfg_t pid_copy;
     flight_alt_cfg_t alt_copy;
+    flight_motor_cfg_t mot_copy;
     sanitize_trim_cfg(&trim_copy);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -1262,9 +1331,10 @@ bool flight_ctrl_set_trim(const flight_trim_cfg_t *cfg)
     s_mount_pending = true;
     pid_copy = s_state.pid;
     alt_copy = s_state.alt_cfg;
+    mot_copy = s_state.motor_cfg;
     xSemaphoreGive(s_lock);
 
-    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy);
+    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy, &mot_copy);
     return true;
 }
 
@@ -1274,6 +1344,7 @@ bool flight_ctrl_set_alt_cfg(const flight_alt_cfg_t *cfg)
     flight_alt_cfg_t alt_copy = *cfg;
     flight_pid_cfg_t pid_copy;
     flight_trim_cfg_t trim_copy;
+    flight_motor_cfg_t mot_copy;
     sanitize_alt_cfg(&alt_copy);
 
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -1285,9 +1356,51 @@ bool flight_ctrl_set_alt_cfg(const flight_alt_cfg_t *cfg)
     s_state.target_alt_m = alt_copy.takeoff_alt_m;
     pid_copy = s_state.pid;
     trim_copy = s_state.trim;
+    mot_copy = s_state.motor_cfg;
     xSemaphoreGive(s_lock);
 
-    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy);
+    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy, &mot_copy);
+    return true;
+}
+
+bool flight_ctrl_set_motor_cfg(const flight_motor_cfg_t *cfg)
+{
+    if (!cfg) return false;
+    flight_motor_cfg_t mot_copy = *cfg;
+    if (!motor_driver_is_valid_gpio_set(mot_copy.gpio)) {
+        ESP_LOGW(TAG, "Rejected invalid motor GPIO set [%d,%d,%d,%d]",
+                 mot_copy.gpio[0], mot_copy.gpio[1], mot_copy.gpio[2], mot_copy.gpio[3]);
+        return false;
+    }
+    sanitize_motor_cfg(&mot_copy);
+
+    flight_pid_cfg_t pid_copy;
+    flight_trim_cfg_t trim_copy;
+    flight_alt_cfg_t alt_copy;
+
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_state.armed || s_state.dev_mode) {
+        xSemaphoreGive(s_lock);
+        return false;
+    }
+    bool gpio_changed = (memcmp(s_state.motor_cfg.gpio, mot_copy.gpio, sizeof(mot_copy.gpio)) != 0);
+    if (gpio_changed) {
+        memset(s_state.test_motor, 0, sizeof(s_state.test_motor));
+        memset(s_state.motor_out, 0, sizeof(s_state.motor_out));
+        s_pulse_motor = -1;
+        s_pulse_until_us = 0;
+        if (motor_driver_set_gpios(mot_copy.gpio) != ESP_OK) {
+            xSemaphoreGive(s_lock);
+            return false;
+        }
+    }
+    s_state.motor_cfg = mot_copy;
+    pid_copy = s_state.pid;
+    trim_copy = s_state.trim;
+    alt_copy = s_state.alt_cfg;
+    xSemaphoreGive(s_lock);
+
+    save_cfg_to_nvs(&pid_copy, &trim_copy, &alt_copy, &mot_copy);
     return true;
 }
 
