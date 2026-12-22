@@ -128,8 +128,10 @@ esp_err_t battery_adc_read(float *out_vbat_v, int *out_pin_mv)
     }
 
     float vbat = ((float)pin_mv / 1000.0f) * BATTERY_DIVIDER_RATIO;
-    if (!isfinite(vbat) || vbat < 0.0f) {
+    if (!isfinite(vbat) || vbat <= 0.0f) {
         vbat = 0.0f;
+    } else {
+        vbat += BATTERY_OFFSET_VOLTS;
     }
 
     if (!s_has_sample) {

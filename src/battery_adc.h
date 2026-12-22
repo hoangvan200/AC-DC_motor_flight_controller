@@ -14,6 +14,7 @@ extern "C" {
 
 #define BATTERY_ADC_GPIO        0
 #define BATTERY_DIVIDER_RATIO   2.0f    /* 47K / 47K resistor divider (4.20V -> 2.10V at GPIO 0) */
+#define BATTERY_OFFSET_VOLTS    0.025f  /* Measured ADC offset vs multimeter (+0.02V to +0.03V) */
 #define BATTERY_FULL_VOLTS      4.20f
 
 /**

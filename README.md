@@ -13,7 +13,7 @@ Hệ thống điều khiển bay quadcopter mini sử dụng **ESP32-C3 SuperMin
 | **Áp suất kế (Baro)** | GY-MP280 (BMP280 / BME280), dùng chung I2C `400kHz` | `SDA = GPIO 7`, `SCL = GPIO 6`, địa chỉ `0x76` hoặc `0x77` |
 | **Động cơ & Cánh** | 4× Coreless 8520 + cánh quạt 75mm (Props-In) | Mặc định: `M1` Trước-Trái (**CW**, `GPIO 3`) · `M2` Trước-Phải (**CCW**, `GPIO 4`) · `M3` Sau-Phải (**CW**, `GPIO 5`) · `M4` Sau-Trái (**CCW**, `GPIO 10`). Có thể đổi chân GPIO và hệ số bù tốc độ trong **`SETTINGS`** |
 | **Mạch công suất** | 4× P-MOSFET **AOD403** (`[G-D-S]`) + 4× trở kéo **10kΩ** + 4× diode **1N5819** | PWM `15kHz` đảo pha (LOW = mở, HIGH = khóa); vạch bạc Cathode `1N5819` nối vào `[D]` / Motor `(+)` |
-| **Đo điện áp pin (VBAT)** | Cầu chia áp **`47kΩ / 47kΩ`** từ `LiPo (+)` đến `GND` → **`GPIO 0`** (`ADC1_CH0`) | Tỉ lệ chia `1:2` (`4.20V` pin đầy → `2.10V` tại `GPIO 0`); đọc `1Hz` trên task riêng, không ảnh hưởng xung PWM MOSFET |
+| **Đo điện áp pin (VBAT)** | Cầu chia áp **`47kΩ / 47kΩ`** từ `LiPo (+)` đến `GND` → **`GPIO 0`** (`ADC1_CH0`) | Tỉ lệ chia `1:2` (`4.20V` pin đầy → `2.10V` tại `GPIO 0`), bù sai số `+0.025V` (`BATTERY_OFFSET_VOLTS`); đọc `1Hz` trên task riêng, không ảnh hưởng xung PWM MOSFET |
 | **Nguồn & Pin** | Pin **R-Line 1S 3.7V 500mAh 95C** (`4.20V` đầy) qua jack **XT30** + **MT3608** + 2× tụ **220µF/10V** | Bus `VBAT` cấp thẳng `[S]` MOSFET bằng dây `18–20 AWG`; `MT3608` tăng áp lên đúng **`5.00V`** cấp chân `5V` ESP32-C3 |
 
 Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMATIC.md), [BREADBOARD_WIRING.md](BREADBOARD_WIRING.md) và file KiCad [pcb/project_d.kicad_sch](pcb/project_d.kicad_sch).
@@ -54,7 +54,7 @@ Xem chi tiết sơ đồ nguyên lý và đấu dây tại [SCHEMATIC.md](SCHEMA
     - **`SETTINGS`:** Mở bảng cấu hình PID, Trim, Expo, hướng cảm biến (`IMU Yaw°`, `IMU Mount`), Alt-Hold và Motor Test.
   - **Các nút lệnh:**
     - **`ARM` / `DISARM`:** Mở khóa hoặc khóa động cơ khi bay.
-    - **`DEV: OFF / ON`:** Chế độ kiểm tra hướng nghiêng tự động (chỉ bật khi đang `DISARMED` và IMU đã hiệu chỉnh). Khi bật **`DEV: ON`**, drone nằm phẳng thì 4 motor đứng yên (`0%`); nghiêng khung về hướng động cơ nào (`> 3.5°`) thì động cơ phía đó tự bật và tăng ga tỉ lệ theo góc nghiêng (giới hạn an toàn tối đa `40%`, nghiêng quá `65°` hoặc mất kết nối `800ms` tự ngắt).
+    - **`DEV: OFF / ON`:** Chế độ kiểm tra hướng nghiêng tự động (chỉ bật khi đang `DISARMED` và IMU đã hiệu chỉnh). Khi bật **`DEV: ON`**, drone nằm phẳng thì 4 motor đứng yên (`0%`); vùng chết **`1.8°`** trên trục tay đòn (tương đương ~**`2.5°`** nếu chỉ nghiêng 1 trục Roll/Pitch), có bù sớm theo tốc độ gyro (`phase-lead`) và tách riêng 1 motor khi nghiêng chéo vào góc (`±33°`), trong khi nghiêng thẳng trái/phải/trước/sau vẫn quay đều 2 motor cùng bên (giới hạn an toàn tối đa `40%`, nghiêng quá `65°` hoặc mất kết nối `800ms` tự ngắt).
     - **`POS HOLD` / `TAKEOFF 50cm` / `AUTO LAND`:** Bật/tắt giữ độ cao bằng GY-MP280, tự động cất cánh lên độ cao mục tiêu (mặc định `50cm`) hoặc tự động hạ cánh (yêu cầu cảm biến GY-MP280 hoạt động).
     - **`CALIB IMU`:** Hiệu chỉnh lại điểm 0 của gyro (chỉ dùng khi đang `DISARMED`, không bật `DEV`, và đặt drone trên mặt phẳng đứng yên).
     - **`ZERO` / `ZERO ALT`:** `ZERO` đưa ngay `BASE`, `BOOST`, Joystick, `YAW` và các thanh test motor về `0`; `ZERO ALT` đặt lại mốc độ cao `0.00m` cho áp suất kế.
@@ -76,10 +76,10 @@ Tất cả thông số nhóm 1, 2, 3 & 4 chỉ lưu được khi drone đang **`
 
 | Thông số | Mặc định | Giới hạn | Tác dụng & Hướng dẫn chỉnh |
 | :--- | :---: | :---: | :--- |
-| **`Kp R/P`** | **`0.65`** | `0.0 – 5.0` | Độ nhạy cân bằng Roll/Pitch. Drone yếu/lắc chậm thì tăng nhẹ (`+0.05`); rung lắc nhanh thì giảm xuống. |
-| **`Ki R/P`** | **`0.08`** | `0.0 – 2.0` | Lực bù sai số tích lũy lâu dài (giúp giữ thăng bằng khi lệch tâm nhẹ hoặc gió nhẹ). |
-| **`Kd R/P`** | **`0.14`** | `0.0 – 2.0` | Độ hãm/giảm chấn theo tốc độ góc gyro, dập dao động và chống vọt lố. |
-| **`Kp Yaw`** | **`0.25`** | `0.0 – 3.0` | Độ giữ hướng xoay Yaw, chống drone tự xoay vòng quanh trục đứng. |
+| **`Kp R/P`** | **`0.85`** | `0.0 – 5.0` | Độ nhạy cân bằng Roll/Pitch. Drone yếu/lắc chậm thì tăng nhẹ (`+0.05`); rung lắc nhanh thì giảm xuống. |
+| **`Ki R/P`** | **`0.10`** | `0.0 – 2.0` | Lực bù sai số tích lũy lâu dài (giúp giữ thăng bằng khi lệch tâm nhẹ hoặc gió nhẹ). |
+| **`Kd R/P`** | **`0.18`** | `0.0 – 2.0` | Độ hãm/giảm chấn theo tốc độ góc gyro, dập dao động và chống vọt lố. |
+| **`Kp Yaw`** | **`0.30`** | `0.0 – 3.0` | Độ giữ hướng xoay Yaw, chống drone tự xoay vòng quanh trục đứng. |
 | **`Max Thr %`** | **`70`** | `20 – 100` | Trần ga tập thể tối đa (%) — giới hạn công suất đỉnh để dễ kiểm soát khi mới bay thử. |
 
 ### Nhóm 2: Trim, Độ Mượt Tay Cầm (`Expo`) & Hướng Cảm Biến
