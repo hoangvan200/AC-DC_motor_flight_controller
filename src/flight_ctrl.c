@@ -26,7 +26,7 @@ static const char *TAG = "FLIGHT_CTRL";
 #define FLIGHT_IDLE_MIN_PCT         2.0f   /* Below 2%, motors stay 0% */
 #define FLIGHT_PID_ACTIVE_PCT       6.0f   /* Above 6%, PID + mixer engage */
 #define PID_INT_LIMIT               12.0f
-#define PID_CORR_LIMIT              25.0f
+#define PID_CORR_LIMIT              30.0f
 
 #define ALT_INT_LIMIT_PCT           18.0f
 #define ALT_CORR_LIMIT_PCT          22.0f
@@ -38,9 +38,12 @@ static const char *TAG = "FLIGHT_CTRL";
 #define TAKEOFF_DONE_TOL_M          0.05f
 #define LAND_DESCENT_RATE_MPS       0.25f
 
-#define DEV_TILT_DEADBAND_DEG       3.5f
-#define DEV_START_DUTY_PCT          10.0f
-#define DEV_GAIN_PCT_PER_DEG        1.25f
+#define DEV_TILT_DEADBAND_DEG       1.8f
+#define DEV_START_DUTY_PCT          12.0f
+#define DEV_GAIN_PCT_PER_DEG        2.20f
+#define DEV_LEAD_SEC                0.04f
+#define DEV_SIDE_CUT_RATIO          0.65f
+#define DEV_SIDE_FULL_RATIO         0.85f
 #define DEV_MAX_DUTY_PCT            40.0f
 #define DEV_FLIP_CUTOFF_DEG         65.0f
 
@@ -150,10 +153,10 @@ static flight_telemetry_t s_state = {
     .pressure_hpa = 1013.25f,
     .target_alt_m = FLIGHT_TAKEOFF_ALT_M,
     .pid = {
-        .kp_rp = 0.65f,
-        .ki_rp = 0.08f,
-        .kd_rp = 0.14f,
-        .kp_yaw = 0.25f,
+        .kp_rp = 0.85f,
+        .ki_rp = 0.10f,
+        .kd_rp = 0.18f,
+        .kp_yaw = 0.30f,
         .max_throttle = FLIGHT_DEFAULT_MAX_PCT,
     },
     .trim = {
@@ -461,24 +464,64 @@ static void enter_link_failsafe_locked(void)
     }
 }
 
-static void compute_dev_tilt_outputs(float roll_deg, float pitch_deg, float out[MOTOR_COUNT])
+static void compute_dev_tilt_outputs(float roll_deg, float pitch_deg,
+                                     float roll_rate_dps, float pitch_rate_dps,
+                                     float out[MOTOR_COUNT])
 {
     /* ENU frame: down_front > 0 when nose tilts down, down_right > 0 when right wing tilts down */
     float down_front = -pitch_deg;
     float down_right =  roll_deg;
+    float rate_down_front = -pitch_rate_dps;
+    float rate_down_right =  roll_rate_dps;
     const float k = 0.70710678f;
 
     float arm_tilt[MOTOR_COUNT] = {
-        k * ( down_front - down_right), /* M1 FL (GPIO 3)  */
-        k * ( down_front + down_right), /* M2 FR (GPIO 4)  */
-        k * (-down_front + down_right), /* M3 RR (GPIO 5)  */
-        k * (-down_front - down_right), /* M4 RL (GPIO 10) */
+        k * ( down_front - down_right), /* M1 FL */
+        k * ( down_front + down_right), /* M2 FR */
+        k * (-down_front + down_right), /* M3 RR */
+        k * (-down_front - down_right), /* M4 RL */
     };
 
+    float arm_rate[MOTOR_COUNT] = {
+        k * ( rate_down_front - rate_down_right),
+        k * ( rate_down_front + rate_down_right),
+        k * (-rate_down_front + rate_down_right),
+        k * (-rate_down_front - rate_down_right),
+    };
+
+    float arm_eff[MOTOR_COUNT];
+    float max_eff = 0.0f;
     for (int i = 0; i < MOTOR_COUNT; i++) {
-        if (arm_tilt[i] > DEV_TILT_DEADBAND_DEG) {
-            float duty = DEV_START_DUTY_PCT + (arm_tilt[i] - DEV_TILT_DEADBAND_DEG) * DEV_GAIN_PCT_PER_DEG;
-            out[i] = clampf(duty, 0.0f, DEV_MAX_DUTY_PCT);
+        float lead = clampf(arm_rate[i] * DEV_LEAD_SEC, -8.0f, 12.0f);
+        arm_eff[i] = arm_tilt[i] + lead;
+        if (arm_eff[i] > max_eff) {
+            max_eff = arm_eff[i];
+        }
+    }
+
+    if (max_eff <= DEV_TILT_DEADBAND_DEG) {
+        for (int i = 0; i < MOTOR_COUNT; i++) {
+            out[i] = 0.0f;
+        }
+        return;
+    }
+
+    for (int i = 0; i < MOTOR_COUNT; i++) {
+        if (arm_eff[i] > DEV_TILT_DEADBAND_DEG) {
+            /* Isolate the dominant corner across diagonal tilts; keep both active for pure side tilts. */
+            float ratio = arm_eff[i] / max_eff;
+            float weight = 0.0f;
+            if (ratio >= DEV_SIDE_FULL_RATIO) {
+                weight = 1.0f;
+            } else if (ratio > DEV_SIDE_CUT_RATIO) {
+                weight = (ratio - DEV_SIDE_CUT_RATIO) / (DEV_SIDE_FULL_RATIO - DEV_SIDE_CUT_RATIO);
+            }
+            if (weight > 0.0f) {
+                float duty = DEV_START_DUTY_PCT + (arm_eff[i] - DEV_TILT_DEADBAND_DEG) * DEV_GAIN_PCT_PER_DEG;
+                out[i] = clampf(duty * weight, 0.0f, DEV_MAX_DUTY_PCT);
+            } else {
+                out[i] = 0.0f;
+            }
         } else {
             out[i] = 0.0f;
         }
@@ -885,7 +928,8 @@ static void flight_task(void *arg)
             pitch_int = 0.0f;
             s_state.throttle_ramped = 0.0f;
             s_state.alt_mode = FLIGHT_ALT_MANUAL;
-            compute_dev_tilt_outputs(s_state.roll_deg, s_state.pitch_deg, out);
+            compute_dev_tilt_outputs(s_state.roll_deg, s_state.pitch_deg,
+                                     last_roll_rate, last_pitch_rate, out);
         } else {
             roll_int = 0.0f;
             pitch_int = 0.0f;

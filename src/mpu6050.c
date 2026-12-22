@@ -244,8 +244,8 @@ esp_err_t mpu6050_init(void)
     if (err != ESP_OK) { s_healthy = false; return err; }
     vTaskDelay(pdMS_TO_TICKS(50));
 
-    /* DLPF ~44Hz accel / 42Hz gyro to attenuate 8520 brushed motor vibration */
-    err = mpu_write_reg(REG_CONFIG, 0x03);
+    /* DLPF ~94Hz accel / 98Hz gyro (~2.8ms delay) for faster tilt response while filtering brushed vibration */
+    err = mpu_write_reg(REG_CONFIG, 0x02);
     if (err != ESP_OK) { s_healthy = false; return err; }
 
     /* Sample rate = 1kHz / (1 + 4) = 200Hz */
